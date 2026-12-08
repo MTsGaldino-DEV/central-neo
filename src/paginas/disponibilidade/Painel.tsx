@@ -13,6 +13,7 @@ import {
   type ConfigDisp, type Estado, type Frota, type Ocorrencia,
 } from '@/lib/disponibilidadeRegras';
 import { traduzirErro, type ErroAmigavel } from '@/lib/erros';
+import { zoomDe } from '@/lib/zoomPagina';
 import { SeloEstado } from './Comuns';
 import './disponibilidade.css';
 
@@ -208,7 +209,7 @@ export default function PainelDisp() {
                       const sel = s.mes === mes;
                       return (
                         <button key={s.mes} type="button" data-mes={s.mes} aria-pressed={sel} aria-label={`${NOMES_MES[s.mes]}: ${brlNegativo(s.valor)}`} onClick={() => alterar('mes', String(s.mes))}
-                          onMouseMove={e => setDica({ texto: `${NOMES_MES[s.mes]}: ${brlNegativo(s.valor)}`, x: Math.min(e.clientX + 12, innerWidth - 170), y: e.clientY + 14 })} onMouseLeave={() => setDica(null)}
+                          onMouseMove={e => { const z = zoomDe(e.currentTarget); setDica({ texto: `${NOMES_MES[s.mes]}: ${brlNegativo(s.valor)}`, x: Math.min(e.clientX / z + 12, innerWidth / z - 170), y: e.clientY / z + 14 }); }} onMouseLeave={() => setDica(null)}
                           className="relative min-w-0 flex-1 cursor-pointer rounded-md hover:bg-nevoa">
                           <i className={`absolute bottom-0 left-1/2 w-[min(30px,62%)] -translate-x-1/2 rounded-t ${sel ? 'bg-sinal' : 'bg-[#8fc2cc]'}`} style={{ height: s.valor / escala * ALTURA }} />
                           {sel && s.valor > 0 && <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11.5px] font-extrabold tabular-nums text-erro" style={{ bottom: s.valor / escala * ALTURA + 4 }}>{brlNegativo(s.valor)}</span>}

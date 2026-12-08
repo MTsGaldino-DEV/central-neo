@@ -166,6 +166,10 @@
     color: var(--color-tinta);
     -webkit-font-smoothing: antialiased;
   }
+  /* Janelas flutuantes (Radix) calculam a posição em pixels de tela: a casca fica sem zoom,
+   * para cair no lugar certo, e o conteúdo recebe o zoom de volta. */
+  [data-radix-popper-content-wrapper] { zoom: calc(1 / var(--escala-ui)); }
+  [data-radix-popper-content-wrapper] > * { zoom: var(--escala-ui); }
   button { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
 }

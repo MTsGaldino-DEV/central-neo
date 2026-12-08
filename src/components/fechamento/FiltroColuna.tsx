@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { zoomDe } from '@/lib/zoomPagina';
 
 /**
  * Botão ▾ do cabeçalho com o menu estilo Excel (mesmo da lista de Instalações do Visão de Dono):
@@ -154,14 +155,17 @@ function Menu({ botao, coluna, valores, selecionados, ordem, onOrdenar, onFiltra
   // Posiciona o menu perto do botão, sem passar das bordas da janela
   useLayoutEffect(() => {
     if (!botao || !caixa.current) return;
+    // Tudo em pixels do style (já descontado o zoom da página)
+    const z = zoomDe(caixa.current);
     const r = botao.getBoundingClientRect();
-    const largura = Math.min(LARGURA, window.innerWidth - 2 * MARGEM);
-    const altura = Math.min(caixa.current.offsetHeight, window.innerHeight - 2 * MARGEM);
-    const left = Math.max(MARGEM, Math.min(r.left, window.innerWidth - MARGEM - largura));
-    let top = r.bottom + 4;
-    if (top + altura > window.innerHeight - MARGEM) {
-      const acima = r.top - 4 - altura;
-      top = acima >= MARGEM ? acima : Math.max(MARGEM, window.innerHeight - MARGEM - altura);
+    const larguraJanela = window.innerWidth / z, alturaJanela = window.innerHeight / z;
+    const largura = Math.min(LARGURA, larguraJanela - 2 * MARGEM);
+    const altura = Math.min(caixa.current.offsetHeight, alturaJanela - 2 * MARGEM);
+    const left = Math.max(MARGEM, Math.min(r.left / z, larguraJanela - MARGEM - largura));
+    let top = r.bottom / z + 4;
+    if (top + altura > alturaJanela - MARGEM) {
+      const acima = r.top / z - 4 - altura;
+      top = acima >= MARGEM ? acima : Math.max(MARGEM, alturaJanela - MARGEM - altura);
     }
     setPos({ left, top, largura });
     // reposiciona quando a lista chega (a altura muda)

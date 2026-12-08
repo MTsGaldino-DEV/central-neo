@@ -411,6 +411,27 @@ const celula = (page, f, d) => page.locator(`.disp-cel[data-frota="${f}"][data-d
       await page.setViewportSize({ width: w, height: h });
       await semRolagem('painel');
 
+      // O zoom da página não pode deslocar a dica do gráfico nem a lista do seletor
+      if (w >= 900) {
+        const barraMes = page.locator('[data-mes="3"]');
+        await barraMes.scrollIntoViewIfNeeded();
+        const alvo = await barraMes.boundingBox();
+        const mx = alvo.x + alvo.width / 2, my = alvo.y + alvo.height / 2;
+        await page.mouse.move(mx, my);
+        const dica = await page.locator('.disp-dica').boundingBox();
+        assert.ok(Math.abs(dica.x - mx - 11) < 4 && Math.abs(dica.y - my - 13) < 4, `dica do gráfico longe do mouse: ${dica.x - mx}, ${dica.y - my}`);
+      }
+      const seletor = page.getByRole('combobox', { name: 'Supervisão' });
+      const s = await seletor.boundingBox();
+      await seletor.click();
+      const lista = page.getByRole('listbox');
+      await lista.waitFor(); await page.waitForTimeout(300);
+      const l = await lista.boundingBox();
+      const vao = Math.max(l.y - (s.y + s.height), s.y - (l.y + l.height));
+      assert.ok(vao > -1 && vao < 12 && Math.abs(l.x - s.x) < 14, `lista solta do seletor: ${JSON.stringify(s)} ${JSON.stringify(l)}`);
+      await page.keyboard.press('Escape');
+      await lista.waitFor({ state: 'detached' });
+
       // Clicar no mês do gráfico troca o mês; abril compara com março (+165%)
       await page.locator('[data-mes="3"]').click();
       await kpis.getByText('+165%').waitFor();

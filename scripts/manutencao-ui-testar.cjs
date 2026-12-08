@@ -397,6 +397,13 @@ function responderNsis(url, metodo, corpo) {
     await menu('Tipo do serviço').waitFor();
     await menu('Tipo do serviço').getByLabel('NSRI').waitFor();
     assert.equal(await menu('Tipo do serviço').getByLabel('NSIS').count(), 1);
+    // O menu encosta no botão ▾, mesmo com o zoom da página
+    {
+      const b = await page.getByRole('button', { name: 'Filtrar Tipo do serviço' }).boundingBox();
+      const j = await menu('Tipo do serviço').boundingBox();
+      const vao = Math.max(j.y - (b.y + b.height), b.y - (j.y + j.height));
+      assert.ok(vao > -1 && vao < 8 && Math.abs(j.x - b.x) < 2, `menu solto do botão: ${JSON.stringify(b)} ${JSON.stringify(j)}`);
+    }
     await page.keyboard.press('Escape');
     await menu('Tipo do serviço').waitFor({ state: 'detached' });
 

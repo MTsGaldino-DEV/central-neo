@@ -1,4 +1,5 @@
 import { useCallback, useRef, type MouseEvent } from 'react';
+import { zoomDe } from '@/lib/zoomPagina';
 
 const ALTURA_DICA = 40;
 const LARGURA_DICA = 330;
@@ -29,10 +30,11 @@ export function useCruz() {
 
     const base = caixa.current.getBoundingClientRect();
     const r = td.getBoundingClientRect();
-    linha.current.style.height = `${r.height}px`;
-    linha.current.style.transform = `translateY(${r.top - base.top}px)`;
-    coluna.current.style.width = `${r.width}px`;
-    coluna.current.style.transform = `translateX(${r.left - base.left}px)`;
+    const z = zoomDe(caixa.current);
+    linha.current.style.height = `${r.height / z}px`;
+    linha.current.style.transform = `translateY(${(r.top - base.top) / z}px)`;
+    coluna.current.style.width = `${r.width / z}px`;
+    coluna.current.style.transform = `translateX(${(r.left - base.left) / z}px)`;
     caixa.current.classList.add('com-cruz');
   }, []);
 
@@ -50,8 +52,9 @@ export function useCruz() {
     // O texto vem da célula a cada movimento: muda quando uma marcação é gravada.
     const texto = cel!.dataset.dica ?? '';
     if (dica.current.textContent !== texto) dica.current.textContent = texto;
-    const x = Math.min(e.clientX + 12, innerWidth - LARGURA_DICA);
-    const y = Math.min(e.clientY + 14, innerHeight - ALTURA_DICA);
+    const z = zoomDe(dica.current);
+    const x = Math.min(e.clientX / z + 12, innerWidth / z - LARGURA_DICA);
+    const y = Math.min(e.clientY / z + 14, innerHeight / z - ALTURA_DICA);
     dica.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     dica.current.classList.add('visivel');
   }, [marcar, sair]);

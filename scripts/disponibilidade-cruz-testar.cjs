@@ -157,6 +157,12 @@ const pontoDe = async (page, frota, dia) => {
     assert.match(await dicaVisivel(page), /^9477 · 30\/10 · Veículo Quebrado/);
     await page.screenshot({ path: path.join(saida, 'disp-cruz-desk.png') });
 
+    // A dica fica logo abaixo e à direita do ponteiro (o zoom da página não pode deslocá-la)
+    const [mx, my] = await pontoDe(page, 9477, '2026-10-05');
+    await page.mouse.move(mx + 1, my);
+    const dica = await page.locator('.disp-dica').boundingBox();
+    assert.ok(Math.abs(dica.x - mx - 12) < 4 && Math.abs(dica.y - my - 13) < 4, `dica longe do mouse: ${dica.x - mx}, ${dica.y - my}`);
+
     // As faixas não atrapalham o clique
     const dono = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).className, await pontoDe(page, 9477, '2026-10-30'));
     assert.match(dono, /disp-cel/);
@@ -181,6 +187,13 @@ const pontoDe = async (page, frota, dia) => {
     // O clique segue abrindo os motivos, e a dica acompanha o que foi gravado
     await page.locator('.disp-cel[data-frota="9477"][data-dia="2026-10-30"]').click();
     await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Cadastrou' }).waitFor();
+    // A janela encosta na célula clicada: alinhada à esquerda, acima ou abaixo, sem cobrir
+    await page.waitForTimeout(400);
+    const cel = await page.locator('.disp-cel[data-frota="9477"][data-dia="2026-10-30"]').boundingBox();
+    const jan = await page.locator('[data-slot="popover-content"]').boundingBox();
+    const vao = Math.max(jan.y - (cel.y + cel.height), cel.y - (jan.y + jan.height));
+    const foraX = Math.max(jan.x - cel.x, (cel.x + cel.width) - (jan.x + jan.width));
+    assert.ok(vao > -1 && vao < 12 && foraX < 1, `janela solta da célula: célula ${JSON.stringify(cel)} janela ${JSON.stringify(jan)}`);
     await page.keyboard.press('Escape');
     await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
 

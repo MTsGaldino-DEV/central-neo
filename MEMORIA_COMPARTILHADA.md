@@ -129,6 +129,14 @@ Commit `e31693e` (push em 19/11/2026, a pedido do Matheus), que levou junto a se
   exportado continua com a coluna VALOR.
 - Verificado: `tsc --noEmit` sem erros. Pendente: conferir no navegador.
 
+## Correção: cruz, dica e janelas fora do lugar na Conferência da frota — 08/12/2026 (Claude)
+
+- **Causa:** o `zoom: 0.9` do `body` (`--escala-ui`, 16/11). Mouse e `getBoundingClientRect` vêm em pixels de tela e o `style` é reduzido de novo.
+- **Correção:** cruz, dica da grade, dica do gráfico do Painel e menu ▾ da fila dividem por `zoomDe` (`lib/zoomPagina.ts`); em `index.css` a casca das janelas Radix (popover, menu, select) fica sem zoom e o conteúdo o recebe de volta; o `Select` passou de `item-aligned` para `popper`.
+- **Regra:** posicionar algo por medida de tela exige `zoomDe`; largura/altura vinda de variável do Radix usada dentro do conteúdo precisa dividir por `--escala-ui`.
+- **Verificado:** `disponibilidade-cruz-testar` e `disponibilidade-ui-testar` (agora medem dica, janela e seletor), menu ▾ medido por sonda, build. Supabase simulado.
+- **Pendente:** `manutencao-ui-testar` já falhava antes desta correção (não acha o campo "Nº da NSPR" na linha 283), então o trecho novo dele sobre o menu ▾ não chega a rodar.
+
 ## Entrega: Disponibilidade da frota — 06/11/2026 (Claude)
 
 **Estado: push feito em 06/11/2026; migrations 054 e 055 aplicadas por Matheus.** Conferido só com leitura no banco: as duas registradas em
