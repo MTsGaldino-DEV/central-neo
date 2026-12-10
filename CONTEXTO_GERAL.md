@@ -51,7 +51,7 @@ src/
   paginas/fechamento/ Fila, PainelNsis, Importar, TabelaValores, Painel
 supabase/migrations/       001–012 do banco central-neo (aplicar com `node scripts/migrar.cjs`)
 supabase/functions/        admin-usuarios (criar login, redefinir senha, bloquear; só ADMIN NEO)
-                           giro-colaboradores (integração com o GIRO: só LISTA colaboradores, só colunas do contrato, protegida por segredo GIRO_INTEGRACAO_SEGREDO)
+                           giro-colaboradores (integração com o GIRO: lista as colunas do contrato e desliga/reativa (só `ativo` e `data_desligamento`), protegida por segredo GIRO_INTEGRACAO_SEGREDO)
 supabase/legado-traceone/  migrations antigas aplicadas no TraceOne (objetos neo_* de lá; podem ser removidos)
 scripts/                   migrar.cjs, copiar-do-traceone.cjs (cópia única de 2026-10-20)
 ```

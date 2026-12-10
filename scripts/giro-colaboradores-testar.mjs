@@ -6,6 +6,7 @@ import {
   segredoConfere,
   projetar,
   paginar,
+  lerAlteracao,
 } from '../supabase/functions/giro-colaboradores/nucleo.ts';
 
 let falhas = 0;
@@ -102,6 +103,25 @@ caso('paginar: lista vazia devolve proxima nula', () => {
   const r = paginar([], 500, 0);
   assert.equal(r.linhas.length, 0);
   assert.equal(r.proxima, null);
+});
+
+const ID = '11111111-1111-1111-1111-111111111111';
+caso('lerAlteracao: desligar marca inativo com a data', () => {
+  assert.deepEqual(lerAlteracao({ acao: 'desligar', id: ID, data: '2026-12-10', nome: 'X' }),
+    { id: ID, campos: { ativo: false, data_desligamento: '2026-12-10' } });
+});
+caso('lerAlteracao: reativar volta a ativo e apaga a data', () => {
+  assert.deepEqual(lerAlteracao({ acao: 'reativar', id: ID }),
+    { id: ID, campos: { ativo: true, data_desligamento: null } });
+});
+caso('lerAlteracao: recusa id, data ou ação inválidos', () => {
+  for (const corpo of [
+    { acao: 'desligar', id: 'x', data: '2026-12-10' },
+    { acao: 'desligar', id: ID },
+    { acao: 'desligar', id: ID, data: '10/12/2026' },
+    { acao: 'desligar', id: ID, data: '2026-02-30' },
+    { acao: 'excluir', id: ID },
+  ]) assert.ok('erro' in lerAlteracao(corpo), JSON.stringify(corpo));
 });
 
 if (falhas) {
