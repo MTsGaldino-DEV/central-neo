@@ -205,10 +205,12 @@ export function lerRelatorioNsis(buffer: ArrayBuffer): LeituraRelatorio {
   };
 }
 
-// ─── Planilha de controle (aba "MANUTENÇÃO - 211 NSIS") ────────────────
+// ─── Planilha de controle (abas de NSIS e de NSRI) ─────────────────────
 
 export interface LinhaHistorico {
   servico: string;
+  tipo_serv: 'NSIS' | 'NSRI';
+  /** NSIS: NSMP; NSRI: NSMC (a linha da fila é o serviço + este número) */
   nsmp: string | null;
   equipe: string | null;
   descricao: string | null;
@@ -218,82 +220,198 @@ export interface LinhaHistorico {
   valor_final: number | null;
   termino: string | null;
   fatura: string | null;
+  /** observação do serviço (NSRI: linhas "APOIO" e "PAGO NA FATURA") */
+  observacao: string | null;
+  /** observação do item */
+  item_observacao: string | null;
 }
 
 export interface LeituraHistorico {
+  /** abas lidas */
   aba: string | null;
   linhas: LinhaHistorico[];
   comItem: number;
   aFechar: number;
   nsisDistintas: number;
+  nsriDistintas: number;
   erro?: string;
 }
 
+type Matriz = unknown[][];
+
+/** Linha do cabeçalho (nas 20 primeiras) que tem todas as colunas pedidas, com os nomes normalizados. */
+function acharCabecalho(dados: Matriz, ...colunas: string[]): { linha: number; cab: string[] } | null {
+  for (let i = 0; i < Math.min(dados.length, 20); i++) {
+    const cab = (dados[i] ?? []).map(normalizarCabecalho);
+    if (colunas.every((c) => cab.includes(c))) return { linha: i, cab };
+  }
+  return null;
+}
+
+const coluna = (cab: string[], ...nomes: string[]) => cab.findIndex((h) => nomes.includes(h));
+const celula = (l: unknown[], i: number) => (i >= 0 ? l[i] : null);
+const apropriacao = (v: unknown) => (texto(v) ? normalizarAP(texto(v)!) : null);
+
+/** Aba "MANUTENÇÃO - 211 NSIS". O "-ok" da equipe era a marca de conferido e não faz parte do número. */
+function lerAbaNsis(dados: Matriz): LinhaHistorico[] | null {
+  const achado = acharCabecalho(dados, 'servico', 'nsmp');
+  if (!achado) return null;
+  const { cab, linha } = achado;
+  const C = {
+    servico: coluna(cab, 'servico'),
+    nsmp: coluna(cab, 'nsmp'),
+    equipe: coluna(cab, 'n do equipe', 'no do equipe', 'n da equipe', 'equipe'),
+    descricao: coluna(cab, 'tipo de servico'),
+    valorInicial: coluna(cab, 'valor inicial'),
+    nspr: coluna(cab, 'nspr'),
+    usAdicional: coluna(cab, 'us adicional'),
+    valorFinal: coluna(cab, 'valor final'),
+    termino: coluna(cab, 'dt execucao', 'data execucao'),
+    fatura: coluna(cab, 'apropriacao fatura', 'apropriacao', 'fatura'),
+  };
+
+  const linhas: LinhaHistorico[] = [];
+  for (const l of dados.slice(linha + 1)) {
+    const servico = codigo(celula(l, C.servico));
+    if (!servico || !/^\d+$/.test(servico)) continue;
+    linhas.push({
+      servico,
+      tipo_serv: 'NSIS',
+      nsmp: codigo(celula(l, C.nsmp)),
+      equipe: codigo(celula(l, C.equipe))?.replace(/\s*-?\s*ok$/i, '') ?? null,
+      descricao: texto(celula(l, C.descricao)),
+      valor_inicial: lerNumero(celula(l, C.valorInicial)),
+      nspr: codigo(celula(l, C.nspr)),
+      us_adicional: lerNumero(celula(l, C.usAdicional)),
+      valor_final: lerNumero(celula(l, C.valorFinal)),
+      termino: lerDataHora(celula(l, C.termino)),
+      fatura: apropriacao(celula(l, C.fatura)),
+      observacao: null,
+      item_observacao: null,
+    });
+  }
+  return linhas;
+}
+
 /**
- * Lê a planilha "controle de nsmc". Procura a aba de NSIS e o cabeçalho com
- * "Serviço" e "NSMP". O "-ok" no número da equipe era a marca de conferido na
- * planilha e não faz parte do número.
+ * Aba "MANUTENÇÃO - 211 TRAFO": as NSRI, com a NSMC na coluna NS (que vale também como NSPR).
+ *  - "a/b" na NS são duas NSMC: o valor fica na primeira (a planilha só traz a soma) e a segunda entra com 0;
+ *  - NS com texto ("APOIO", "PAGO NA FATURA") ou vazia, sem valor, não vira linha de cobrança: o texto vai para a observação;
+ *  - EQUIPE que não é um número de equipe (reserva de 10 dígitos, "exec") vai para a observação do item.
+ */
+function lerAbaNsri(dados: Matriz): LinhaHistorico[] | null {
+  const achado = acharCabecalho(dados, 'ns', 'n do servico');
+  if (!achado) return null;
+  const { cab, linha } = achado;
+  const C = {
+    nsmc: coluna(cab, 'ns'),
+    servico: coluna(cab, 'n do servico'),
+    equipe: coluna(cab, 'equipe'),
+    valorInicial: coluna(cab, 'us inicial'),
+    situacao: coluna(cab, 'situacao'),
+    valorFinal: coluna(cab, 'valor final'),
+    termino: coluna(cab, 'dt execucao', 'data execucao'),
+    fatura: coluna(cab, 'apropriacao'),
+  };
+
+  const porServico = new Map<string, { itens: LinhaHistorico[]; notas: string[]; termino: string | null }>();
+  for (const l of dados.slice(linha + 1)) {
+    const servico = codigo(celula(l, C.servico));
+    if (!servico || !/^\d+$/.test(servico)) continue;
+    let grupo = porServico.get(servico);
+    if (!grupo) porServico.set(servico, (grupo = { itens: [], notas: [], termino: null }));
+
+    const ns = codigo(celula(l, C.nsmc)) ?? '';
+    const numeros = ns.match(/^(\d{6,})\s*(?:\/\s*(\d{6,}))?\s*\D{0,2}$/);
+    const bruta = codigo(celula(l, C.equipe));
+    const equipe = bruta?.match(/^(\d{3,6})(\s*-?\s*[a-z]{2,3})?$/i)?.[1] ?? null;
+    const situacao = texto(celula(l, C.situacao));
+    const valorInicial = lerNumero(celula(l, C.valorInicial));
+    const valorFinal = lerNumero(celula(l, C.valorFinal));
+    const termino = lerDataHora(celula(l, C.termino));
+    grupo.termino ??= termino;
+
+    if (!numeros && valorInicial === null && valorFinal === null) {
+      const partes = [ns === '-' ? null : ns, situacao].filter((v): v is string => !!v);
+      if (partes.length && partes[0].toLowerCase() === partes[1]?.toLowerCase()) partes.pop();
+      if (equipe) partes.push(`equipe ${equipe}`);
+      const nota = partes.join(' · ');
+      if (nota && !grupo.notas.includes(nota)) grupo.notas.push(nota);
+      continue;
+    }
+
+    const base: LinhaHistorico = {
+      servico,
+      tipo_serv: 'NSRI',
+      nsmp: numeros?.[1] ?? null,
+      nspr: numeros?.[1] ?? null,
+      equipe,
+      descricao: situacao ?? 'NSRI da planilha de controle',
+      valor_inicial: valorInicial ?? (numeros ? null : valorFinal),
+      us_adicional: null,
+      valor_final: valorFinal,
+      termino,
+      fatura: apropriacao(celula(l, C.fatura)),
+      observacao: null,
+      item_observacao: bruta && !equipe ? `EQUIPE na planilha: ${bruta}` : null,
+    };
+    grupo.itens.push(base);
+    if (numeros?.[2]) {
+      grupo.itens.push({
+        ...base,
+        nsmp: numeros[2],
+        nspr: numeros[2],
+        valor_inicial: valorInicial === null ? null : 0,
+        valor_final: valorFinal === null ? null : 0,
+        item_observacao: `Valor somado na NSMC ${numeros[1]}`,
+      });
+    }
+  }
+
+  const linhas: LinhaHistorico[] = [];
+  for (const [servico, g] of porServico) {
+    const observacao = g.notas.join(' | ') || null;
+    if (g.itens.length) {
+      linhas.push(...g.itens.map((it) => ({ ...it, observacao })));
+    } else {
+      linhas.push({
+        servico, tipo_serv: 'NSRI', nsmp: null, nspr: null, equipe: null, descricao: observacao ?? 'NSRI da planilha de controle',
+        valor_inicial: null, us_adicional: null, valor_final: null, termino: g.termino, fatura: null, observacao, item_observacao: null,
+      });
+    }
+  }
+  return linhas;
+}
+
+/**
+ * Lê a planilha "controle de nsmc": a aba de NSIS e a de NSRI ("TRAFO"). As outras ficam de fora.
  */
 export function lerPlanilhaHistorico(buffer: ArrayBuffer): LeituraHistorico {
   // sem cellDates: a data vem como serial do Excel e é convertida sem fuso
   const wb = XLSX.read(buffer, { type: 'array' });
-  const aba = wb.SheetNames.find((n) => normalizarCabecalho(n).includes('nsis')) ?? null;
-  if (!aba) {
-    return { aba: null, linhas: [], comItem: 0, aFechar: 0, nsisDistintas: 0,
-      erro: `Não encontrei a aba de NSIS. Abas do arquivo: ${wb.SheetNames.join(', ')}.` };
+  const vazia = { aba: null, linhas: [], comItem: 0, aFechar: 0, nsisDistintas: 0, nsriDistintas: 0 };
+  const matriz = (nome: string) => XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: null }) as Matriz;
+  const abas = ([['nsis', lerAbaNsis], ['trafo', lerAbaNsri]] as const).flatMap(([marca, ler]) => {
+    const nome = wb.SheetNames.find((n) => normalizarCabecalho(n).includes(marca));
+    return nome ? [{ nome, linhas: ler(matriz(nome)) }] : [];
+  });
+  if (abas.length === 0) {
+    return { ...vazia, erro: `Não encontrei a aba de NSIS nem a de NSRI (TRAFO). Abas do arquivo: ${wb.SheetNames.join(', ')}.` };
   }
-  const dados = XLSX.utils.sheet_to_json(wb.Sheets[aba], { header: 1, raw: true, defval: null }) as unknown[][];
+  const semCabecalho = abas.find((a) => a.linhas === null);
+  if (semCabecalho) {
+    return { ...vazia, aba: semCabecalho.nome, erro: `Não encontrei o cabeçalho esperado na aba "${semCabecalho.nome}".` };
+  }
 
-  let iCab = -1;
-  for (let i = 0; i < Math.min(dados.length, 20); i++) {
-    const cab = (dados[i] ?? []).map(normalizarCabecalho);
-    if (cab.includes('servico') && cab.includes('nsmp')) { iCab = i; break; }
-  }
-  if (iCab === -1) {
-    return { aba, linhas: [], comItem: 0, aFechar: 0, nsisDistintas: 0,
-      erro: 'Não encontrei o cabeçalho com "Serviço" e "NSMP" na aba de NSIS.' };
-  }
-  const cab = (dados[iCab] ?? []).map(normalizarCabecalho);
-  const acha = (...nomes: string[]) => cab.findIndex((h) => nomes.includes(h));
-  const C = {
-    servico: acha('servico'),
-    nsmp: acha('nsmp'),
-    equipe: acha('n do equipe', 'no do equipe', 'n da equipe', 'equipe'),
-    descricao: acha('tipo de servico'),
-    valorInicial: acha('valor inicial'),
-    nspr: acha('nspr'),
-    usAdicional: acha('us adicional'),
-    valorFinal: acha('valor final'),
-    termino: acha('dt execucao', 'data execucao'),
-    fatura: acha('apropriacao fatura', 'apropriacao', 'fatura'),
-  };
-  const v = (l: unknown[], i: number) => (i >= 0 ? l[i] : null);
-
-  const linhas: LinhaHistorico[] = [];
-  for (let i = iCab + 1; i < dados.length; i++) {
-    const l = dados[i] ?? [];
-    const servico = codigo(v(l, C.servico));
-    if (!servico || !/^\d+$/.test(servico)) continue;
-    linhas.push({
-      servico,
-      nsmp: codigo(v(l, C.nsmp)),
-      equipe: codigo(v(l, C.equipe))?.replace(/\s*-?\s*ok$/i, '') ?? null,
-      descricao: texto(v(l, C.descricao)),
-      valor_inicial: lerNumero(v(l, C.valorInicial)),
-      nspr: codigo(v(l, C.nspr)),
-      us_adicional: lerNumero(v(l, C.usAdicional)),
-      valor_final: lerNumero(v(l, C.valorFinal)),
-      termino: lerDataHora(v(l, C.termino)),
-      fatura: texto(v(l, C.fatura)) ? normalizarAP(texto(v(l, C.fatura))!) : null,
-    });
-  }
+  const linhas = abas.flatMap((a) => a.linhas!);
   const comItem = linhas.filter((l) => l.nsmp || l.valor_inicial !== null).length;
+  const distintas = (tipo: LinhaHistorico['tipo_serv']) => new Set(linhas.filter((l) => l.tipo_serv === tipo).map((l) => l.servico)).size;
   return {
-    aba,
+    aba: abas.map((a) => a.nome).join(' e '),
     linhas,
     comItem,
     aFechar: linhas.length - comItem,
-    nsisDistintas: new Set(linhas.map((l) => l.servico)).size,
+    nsisDistintas: distintas('NSIS'),
+    nsriDistintas: distintas('NSRI'),
   };
 }
-

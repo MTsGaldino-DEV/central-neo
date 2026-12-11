@@ -239,12 +239,14 @@ function AbaHistorico() {
   if (!arquivo) {
     return (
       <>
-        <AreaArquivo onArquivo={ler} titulo='Arraste a planilha "controle de nsmc" aqui ou clique' dica='Usa a aba "MANUTENÇÃO - 211 NSIS"' />
+        <AreaArquivo onArquivo={ler} titulo='Arraste a planilha "controle de nsmc" aqui ou clique' dica='Usa as abas "MANUTENÇÃO - 211 NSIS" e "MANUTENÇÃO - 211 TRAFO" (NSRI)' />
         <div className="p-4 bg-cobre-fundo rounded-xl text-xs text-tinta space-y-1">
           <p className="font-bold">Para trazer o histórico uma vez e parar de usar a planilha</p>
-          <p>• Cada linha com NSMP ou valor vira um item de cobrança da NSIS, com NSPR, valor final e AP.</p>
+          <p>• Cada linha com NSMP (NSRI: NSMC) ou valor vira um item de cobrança, com NSPR, valor final e AP.</p>
+          <p>• Um serviço com duas NSMP ou duas NSMC fica em duas linhas na fila. Na NSRI, a NSMC vale também como NSPR.</p>
+          <p>• NSRI com duas NSMC na mesma célula: o valor fica na primeira e a segunda entra com 0. "APOIO" e "PAGO NA FATURA" vão para a observação.</p>
           <p>• Linha só com o serviço e o texto vira uma NSIS "a fechar", e o texto vira a observação.</p>
-          <p>• Não sobrescreve nada que já esteja na NEO. Reimportar não duplica: o item é reconhecido pelo serviço + NSMP.</p>
+          <p>• Não sobrescreve nada que já esteja na NEO. Reimportar não duplica: o item é reconhecido pelo serviço + NSMP/NSMC.</p>
           <p>• O "-ok" do número da equipe é removido.</p>
           <p>• Só muda valor no Painel o item que vier com US pedida (Lançamento Salesforce) ou valor pago. Item só com NSMP entra em "Aguardando NSPR", sem valor.</p>
           <p>• Item que já existe é ignorado: NSPR e valor pago novos de itens antigos, e a data de execução de NSIS antigas, não são atualizados por aqui. Preencha na Fila.</p>
@@ -262,16 +264,17 @@ function AbaHistorico() {
         {!leitura && !erro && <p className="flex items-center gap-2 text-sm text-aco"><Loader2 size={15} className="animate-spin" /> Lendo arquivo…</p>}
         {leitura && !leitura.erro && (
           <>
-            <p className="text-sm text-aco">Aba lida: <strong className="text-tinta">{leitura.aba}</strong></p>
-            <div className="grid grid-cols-3 gap-3">
+            <p className="text-sm text-aco">Abas lidas: <strong className="text-tinta">{leitura.aba}</strong></p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <Numero valor={leitura.nsisDistintas} rotulo="NSIS distintas" cor="text-sinal" />
+              <Numero valor={leitura.nsriDistintas} rotulo="NSRI distintas" cor="text-sinal" />
               <Numero valor={leitura.comItem} rotulo="Itens de cobrança" />
               <Numero valor={leitura.aFechar} rotulo="Ainda a fechar" cor="text-pendente" />
             </div>
             {resultado ? (
               <div className="flex items-center gap-3 p-4 bg-concluido-fundo border border-emerald-200 rounded-xl text-sm">
                 <CheckCircle2 size={20} className="text-concluido" />
-                <p><strong>{resultado.nsisCriadas}</strong> NSIS criadas · <strong>{resultado.itensCriados}</strong> itens criados · {resultado.itensJaExistentes} itens já existiam</p>
+                <p><strong>{resultado.nsisCriadas}</strong> serviços criados · <strong>{resultado.itensCriados}</strong> itens criados · {resultado.itensJaExistentes} itens já existiam</p>
               </div>
             ) : (
               <div className="flex gap-3">

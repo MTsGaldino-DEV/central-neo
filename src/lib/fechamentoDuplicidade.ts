@@ -1,27 +1,28 @@
 /**
  * lib/fechamentoDuplicidade.ts — NSMP, NSPR e NSMC repetidas em serviços diferentes.
  *
- * Cada número pertence a um só serviço. Comparação exata (após trim), sempre do mesmo tipo:
+ * Cada número pertence a uma só linha da fila (um serviço pode ter várias). Comparação exata (após trim), sempre do mesmo tipo:
  *   NSMP = coluna nsmp de serviço que não é NSRI
  *   NSPR = coluna nspr de serviço que não é NSRI
  *   NSMC = coluna nsmp de serviço NSRI (a coluna nspr da NSRI repete a NSMC e não é comparada)
- * Itens do mesmo serviço com o mesmo número são o normal e não contam.
+ * Itens da mesma linha com o mesmo número são o normal e não contam.
  * Não impede gravar: a fila pinta a linha e os formulários pedem confirmação.
  */
 import { supabase } from './supabase';
-import type { Nsis } from './fechamento';
+import { chaveLinha, type Nsis } from './fechamento';
 
 export type TipoNumero = 'NSMP' | 'NSPR' | 'NSMC';
 
 export interface Repeticao {
   tipo: TipoNumero;
   numero: string;
-  /** os outros serviços com o mesmo número, em ordem */
+  /** os outros serviços com o mesmo número, em ordem ("(outra linha)" quando é o próprio) */
   servicos: string[];
 }
 
 interface ItemLido {
   servico: string;
+  parte?: number;
   nsmp: string | null;
   nspr: string | null;
   neo_nsis: { tipo_serv: string | null } | { tipo_serv: string | null }[] | null;
@@ -58,7 +59,7 @@ async function itensComNumeros(nsmps: string[], nsprs: string[]): Promise<ItemLi
   const buscar = (coluna: 'nsmp' | 'nspr', valores: string[]) => {
     for (let i = 0; i < valores.length; i += LOTE) {
       pedidos.push(
-        supabase.from('neo_nsis_itens').select('servico, nsmp, nspr, neo_nsis!inner(tipo_serv)').in(coluna, valores.slice(i, i + LOTE)),
+        supabase.from('neo_nsis_itens').select('servico, parte, nsmp, nspr, neo_nsis!inner(tipo_serv)').in(coluna, valores.slice(i, i + LOTE)),
       );
     }
   };
@@ -73,17 +74,27 @@ async function itensComNumeros(nsmps: string[], nsprs: string[]): Promise<ItemLi
   return itens;
 }
 
-/** Serviços que usam cada número (tipo|número → serviços). */
-function servicosPorNumero(itens: ItemLido[]): Map<string, Set<string>> {
+/** Linhas que usam cada número (tipo|número → linhas "serviço/parte"). */
+function linhasPorNumero(itens: ItemLido[]): Map<string, Set<string>> {
   const mapa = new Map<string, Set<string>>();
   for (const it of itens) {
     for (const { tipo, numero } of numerosDoItem(it)) {
       const k = chave(tipo, numero);
       if (!mapa.has(k)) mapa.set(k, new Set());
-      mapa.get(k)!.add(it.servico);
+      mapa.get(k)!.add(chaveLinha(it.servico, it.parte ?? 1));
     }
   }
   return mapa;
+}
+
+/** As outras linhas (fora a atual), como aparecem no aviso: o número do serviço, sem repetir. */
+function outras(linhas: Set<string> | undefined, servico: string, parte: number): string[] {
+  const atual = chaveLinha(servico, parte);
+  const nomes = [...(linhas ?? [])].filter((l) => l !== atual).map((l) => {
+    const s = l.slice(0, l.lastIndexOf('/'));
+    return s === servico ? `${s} (outra linha)` : s;
+  });
+  return [...new Set(nomes)].sort();
 }
 
 /** Números de uma linha da fila (nsmps/nsprs vêm da view, separados por ", "). */
@@ -96,9 +107,9 @@ function numerosDaLinha(n: Nsis): { tipo: TipoNumero; numero: string }[] {
   ];
 }
 
-/** Para cada serviço da página, os números que também estão em outro serviço (só os que têm repetição). */
+/** Para cada linha da página (chaveLinha), os números que também estão em outra (só os que têm repetição). */
 export async function duplicidadesDaPagina(linhas: Nsis[]): Promise<Record<string, Repeticao[]>> {
-  const porLinha = linhas.map((n) => ({ servico: n.servico, numeros: numerosDaLinha(n) }));
+  const porLinha = linhas.map((n) => ({ servico: n.servico, parte: n.parte, numeros: numerosDaLinha(n) }));
   const nsmps = new Set<string>();
   const nsprs = new Set<string>();
   for (const { numeros } of porLinha) {
@@ -106,26 +117,25 @@ export async function duplicidadesDaPagina(linhas: Nsis[]): Promise<Record<strin
   }
   if (nsmps.size === 0 && nsprs.size === 0) return {};
 
-  const mapa = servicosPorNumero(await itensComNumeros([...nsmps], [...nsprs]));
+  const mapa = linhasPorNumero(await itensComNumeros([...nsmps], [...nsprs]));
   const resultado: Record<string, Repeticao[]> = {};
-  for (const { servico, numeros } of porLinha) {
+  for (const { servico, parte, numeros } of porLinha) {
     const repeticoes: Repeticao[] = [];
     for (const { tipo, numero } of numeros) {
-      const outros = [...(mapa.get(chave(tipo, numero)) ?? [])].filter((s) => s !== servico).sort();
+      const outros = outras(mapa.get(chave(tipo, numero)), servico, parte);
       if (outros.length) repeticoes.push({ tipo, numero, servicos: outros });
     }
-    if (repeticoes.length) resultado[servico] = repeticoes;
+    if (repeticoes.length) resultado[chaveLinha(servico, parte)] = repeticoes;
   }
   return resultado;
 }
 
-/** Outros serviços (fora `servicoAtual`) que já usam esse número do mesmo tipo. */
-export async function outrosServicosCom(tipo: TipoNumero, numero: string, servicoAtual: string): Promise<string[]> {
+/** Outras linhas (fora a atual) que já usam esse número do mesmo tipo. */
+export async function outrosServicosCom(tipo: TipoNumero, numero: string, servicoAtual: string, parteAtual = 1): Promise<string[]> {
   const valor = numero.trim();
   if (!valor) return [];
   const itens = await itensComNumeros(tipo === 'NSPR' ? [] : [valor], tipo === 'NSPR' ? [valor] : []);
-  const servicos = servicosPorNumero(itens).get(chave(tipo, valor)) ?? new Set<string>();
-  return [...servicos].filter((s) => s !== servicoAtual).sort();
+  return outras(linhasPorNumero(itens).get(chave(tipo, valor)), servicoAtual, parteAtual);
 }
 
 /** "no serviço 1" / "nos serviços 1, 2 e mais 3" */
@@ -142,14 +152,15 @@ export function textoServicos(servicos: string[]): string {
 export async function confirmarSemDuplicidade(
   conferir: { tipo: TipoNumero; numero: string | null | undefined }[],
   servicoAtual: string,
+  parteAtual = 1,
 ): Promise<boolean> {
   const avisos: string[] = [];
   for (const { tipo, numero } of conferir) {
     const valor = numero?.trim();
     if (!valor) continue;
-    const outros = await outrosServicosCom(tipo, valor, servicoAtual);
+    const outros = await outrosServicosCom(tipo, valor, servicoAtual, parteAtual);
     if (outros.length) avisos.push(`A ${tipo} ${valor} já existe ${textoServicos(outros)}.`);
   }
   if (avisos.length === 0) return true;
-  return confirm(`${avisos.join('\n')}\n\nCada número deve pertencer a um só serviço. Lançar mesmo assim?`);
+  return confirm(`${avisos.join('\n')}\n\nCada número deve ser de uma só linha. Lançar mesmo assim?`);
 }

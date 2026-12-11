@@ -42,6 +42,8 @@ export default function AcoesAdmin({ nsis, qtdItens, fluxoNovo, onAlterado, onEx
   if (!temModulo(acesso, 'fechamento')) return null;
 
   const nsri = nsis.tipo_serv === 'NSRI';
+  const variasLinhas = nsis.qtd_partes > 1;
+  const nomeLinha = variasLinhas ? `linha ${nsis.posicao} de ${nsis.qtd_partes} da ` : '';
   const posAtual = POSICAO[nsis.etapa];
   const podeMover = admin && fluxoNovo && !nsis.sem_cobranca && posAtual !== undefined;
   const destinos = podeMover
@@ -65,14 +67,14 @@ export default function AcoesAdmin({ nsis, qtdItens, fluxoNovo, onAlterado, onEx
   function mover() {
     if (!destino) return;
     const nome = infoEtapa(destino).nome;
-    if (!confirm(`Mover a NSIS ${nsis.servico} para "${nome}"?\n\nSerá apagado: ${oQueApaga(destino, nsri)}.\nUma cópia fica guardada no registro de ações.`)) return;
-    executar(() => moverEtapa(nsis.servico, destino), async () => { setDestino(''); await onAlterado(); });
+    if (!confirm(`Mover a ${nomeLinha}${nsis.tipo_serv} ${nsis.servico} para "${nome}"?\n\nSerá apagado: ${oQueApaga(destino, nsri)}.\nUma cópia fica guardada no registro de ações.`)) return;
+    executar(() => moverEtapa(nsis.servico, destino, nsis.parte), async () => { setDestino(''); await onAlterado(); });
   }
 
   function excluir() {
     const itens = qtdItens === 0 ? 'sem códigos lançados' : qtdItens === 1 ? '1 código lançado' : `${qtdItens} códigos lançados`;
-    if (!confirm(`Excluir a ${nsis.tipo_serv} ${nsis.servico} (${itens}) da fila?\n\nOs códigos lançados vão junto. Uma cópia fica guardada no registro de ações.`)) return;
-    executar(() => excluirNsis(nsis.servico), onExcluida);
+    if (!confirm(`Excluir a ${nomeLinha}${nsis.tipo_serv} ${nsis.servico} (${itens}) da fila?\n\nOs códigos lançados vão junto. Uma cópia fica guardada no registro de ações.`)) return;
+    executar(() => excluirNsis(nsis.servico, variasLinhas ? nsis.parte : undefined), onExcluida);
   }
 
   return (
@@ -99,7 +101,7 @@ export default function AcoesAdmin({ nsis, qtdItens, fluxoNovo, onAlterado, onEx
 
         <button type="button" onClick={excluir} disabled={ocupado}
           className="ml-auto flex h-9 items-center gap-1.5 rounded-lg bg-erro px-3 text-sm font-bold text-white hover:opacity-90 disabled:opacity-50">
-          <Trash2 size={14} /> Excluir {nsis.tipo_serv}
+          <Trash2 size={14} /> Excluir {variasLinhas ? 'esta linha' : nsis.tipo_serv}
         </button>
       </div>
 

@@ -22,6 +22,8 @@ import AcoesAdmin from './AcoesAdmin';
 
 interface Props {
   servico: string;
+  /** linha do serviço (1 quando ele tem uma só) */
+  parte: number;
   onFechar: () => void;
   /** Avisa a fila que algo mudou (etapa, valores). */
   onAlterado: () => void;
@@ -29,7 +31,7 @@ interface Props {
   detalhesInicial?: boolean;
 }
 
-export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInicial }: Props) {
+export default function PainelNsis({ servico, parte, onFechar, onAlterado, detalhesInicial }: Props) {
   const [nsis, setNsis] = useState<Nsis | null>(null);
   const [itens, setItens] = useState<ItemNsis[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -43,7 +45,7 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
 
   async function carregar() {
     try {
-      const r = await getNsis(servico);
+      const r = await getNsis(servico, parte);
       setNsis(r.nsis);
       setItens(r.itens);
       setErro(null);
@@ -62,7 +64,7 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
     setAvisoSair(false);
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [servico]);
+  }, [servico, parte]);
 
   async function aposMudanca() {
     await carregar();
@@ -91,7 +93,9 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
       titulo={(
         <span className="flex w-full flex-wrap items-start justify-between gap-3 pr-2">
           <span>
-            <span className={`block ${ROTULO_SECAO}`}>NSIS</span>
+            <span className={`block ${ROTULO_SECAO}`}>
+              {nsis?.tipo_serv ?? 'NSIS'}{nsis && nsis.qtd_partes > 1 && ` · linha ${nsis.posicao} de ${nsis.qtd_partes}`}
+            </span>
             <span className="flex items-center gap-2 mt-0.5">
               <span className="font-codigo text-2xl font-extrabold">{servico}</span>
               <button type="button" onClick={copiar} className="p-1 text-aco-claro hover:text-sinal" title="Copiar número" aria-label="Copiar número">
@@ -188,7 +192,7 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
                 <div className="space-y-3">
                   <JanelaFluxo nsis={{ ...nsis, fluxo_novo: true, supervisor_equipe: nsis.supervisor_equipe ?? nsis.supervisor }} itens={itens} onAlterado={aposMudanca}
                     onRascunho={(tem) => { setRascunho(tem); if (!tem) setAvisoSair(false); }} />
-                  {itens.length === 0 && <MarcarSemCobranca servico={servico} onAlterado={aposMudanca} />}
+                  {itens.length === 0 && nsis.qtd_partes === 1 && <MarcarSemCobranca servico={servico} onAlterado={aposMudanca} />}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -206,7 +210,7 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
                       onRascunho={(tem) => { setRascunho(tem); if (!tem) setAvisoSair(false); }}
                       onCancelar={itens.length > 0 ? () => { setNovoItem(false); setRascunho(false); setAvisoSair(false); } : undefined}
                       onSalvar={async (novos) => {
-                        await criarItens(servico, novos);
+                        await criarItens(servico, novos, parte);
                         setNovoItem(false);
                         setRascunho(false);
                         setAvisoSair(false);
@@ -220,7 +224,7 @@ export default function PainelNsis({ servico, onFechar, onAlterado, detalhesInic
                     </button>
                   )}
 
-                  {itens.length === 0 && <MarcarSemCobranca servico={servico} onAlterado={aposMudanca} />}
+                  {itens.length === 0 && nsis.qtd_partes === 1 && <MarcarSemCobranca servico={servico} onAlterado={aposMudanca} />}
                 </div>
               )}
             </section>
@@ -258,7 +262,7 @@ function CartaoLancamento({ lancamento, primeiroNumero, valorUS, tipoServ, onAlt
   async function executar(acao: () => Promise<void>, conferir: { tipo: TipoNumero; numero: string }[] = []) {
     setErro(null);
     try {
-      if (!(await confirmarSemDuplicidade(conferir, servico))) return;
+      if (!(await confirmarSemDuplicidade(conferir, servico, itens[0].parte))) return;
       await acao();
       await onAlterado();
     } catch (e) {
@@ -630,7 +634,7 @@ function FormEdicao({ titulo, inicial, tipoServ, onSalvar, onCancelar }: {
     if (tipoServ !== 'NSRI' && etapas.nspr && etapas.nspr !== (inicial.nspr ?? '').trim()) conferir.push({ tipo: 'NSPR', numero: etapas.nspr });
     setSalvando(true);
     try {
-      if (!(await confirmarSemDuplicidade(conferir, inicial.servico))) { setSalvando(false); return; }
+      if (!(await confirmarSemDuplicidade(conferir, inicial.servico, inicial.parte))) { setSalvando(false); return; }
       await onSalvar(campos);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Falha ao salvar.');

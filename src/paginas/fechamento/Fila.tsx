@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Search, Download, Plus, Loader2, RefreshCw, FileSpreadsheet, AlertTriangle, X, Copy, Check, Inbox, CalendarRange, FilterX, SlidersHorizontal, ArrowUp, ArrowDown, Trash2, BarChart3,
+  Search, Download, Plus, Loader2, RefreshCw, FileSpreadsheet, AlertTriangle, X, Copy, Check, Inbox, CalendarRange, FilterX, SlidersHorizontal, ArrowUp, ArrowDown, Trash2, BarChart3, CopyPlus,
 } from 'lucide-react';
 import { useSessao } from '@/contexto/Sessao';
 import { Pagination } from '@/components/Pagination';
@@ -11,7 +11,7 @@ import FiltroColuna from '@/components/fechamento/FiltroColuna';
 import PainelNsis from './PainelNsis';
 import {
   listarNsis, exportarFechamento, criarNsisManual, formatarUS, formatarReais, formatarData,
-  excluirNsis, contarPorEtapa, resumoDaSelecao, type ResumoSelecao, temFiltro, valoresDaColuna, infoEtapa, ehFluxoNovo, descricoesDosItens,
+  excluirNsis, duplicarLinha, chaveLinha, contarPorEtapa, resumoDaSelecao, type ResumoSelecao, temFiltro, valoresDaColuna, infoEtapa, ehFluxoNovo, descricoesDosItens,
   type Etapa, type Nsis, type FiltrosNsis,
 } from '@/lib/fechamento';
 import { COLUNAS_FLUXO, colunasVisiveis, etapasDaLista, rotuloColuna, type ColunaFluxo, type ListaFechamento } from '@/lib/fechamentoFluxo';
@@ -95,7 +95,6 @@ function lerOrdemColuna(params: URLSearchParams): FiltrosNsis['ordemColuna'] {
 /** Texto de um valor de coluna na lista do filtro e nos chips. */
 function textoValor(coluna: ColunaFluxo, v: string): string {
   if (coluna === 'etapa' && v !== '—') return infoEtapa(v as Etapa).nome;
-  if (coluna === 'localidade' && v !== '—') return rotuloLocalidade(v);
   if ((coluna === 'termino' || coluna === 'data_lancamento_sf') && /^\d{4}-\d{2}-\d{2}$/.test(v)) return dataBR(v);
   return v;
 }
@@ -107,6 +106,7 @@ export default function FilaFechamento() {
   const etapasLista = etapasDaLista(lista);
   const etapa = (params.get('etapa') as Etapa | 'TODAS' | null) ?? 'A_FECHAR';
   const aberta = params.get('nsis');
+  const parteAberta = Number(params.get('linha')) || 1;
 
   // Os filtros ficam na URL: dá para voltar, recarregar e chegar pelo Painel já filtrado
   const filtros: FiltrosNsis = {
@@ -139,7 +139,8 @@ export default function FilaFechamento() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [exportando, setExportando] = useState(false);
-  const [excluindo, setExcluindo] = useState<string | null>(null); // serviço em exclusão
+  const [excluindo, setExcluindo] = useState<string | null>(null); // linha em exclusão (chaveLinha)
+  const [duplicando, setDuplicando] = useState<string | null>(null);
   const [novaAberta, setNovaAberta] = useState(false);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [detalhesAbertos, setDetalhesAbertos] = useState(false);
@@ -217,7 +218,7 @@ export default function FilaFechamento() {
   const [repetidos, setRepetidos] = useState<Record<string, Repeticao[]>>({});
   const pedidoRepetidos = useRef(0);
   // a página guardada e a lida de novo costumam ter os mesmos números: só confere quando mudam (ou após gravar)
-  const chaveNumeros = JSON.stringify([versaoCache, linhas.map((n) => [n.servico, n.tipo_serv, n.nsmps, n.nsprs])]);
+  const chaveNumeros = JSON.stringify([versaoCache, linhas.map((n) => [n.servico, n.parte, n.tipo_serv, n.nsmps, n.nsprs])]);
   useEffect(() => {
     const id = ++pedidoRepetidos.current;
     duplicidadesDaPagina(linhas)
@@ -290,10 +291,11 @@ export default function FilaFechamento() {
   const mudarParam = (chave: string, valor: string | null) => mudarParams({ [chave]: valor });
 
   /** Abre a janela da NSIS; "Ver detalhes" já deixa os detalhes da execução abertos. */
-  function abrirPainel(servico: string, detalhes: boolean) {
+  function abrirPainel(servico: string, parte: number, detalhes: boolean) {
     setDetalhesAbertos(detalhes);
-    mudarParam('nsis', servico);
+    mudarParams({ nsis: servico, linha: parte > 1 ? String(parte) : null });
   }
+  const fecharPainel = () => mudarParams({ nsis: null, linha: null });
 
   function trocarEtapa(e: Etapa | 'TODAS') {
     mudarParam('etapa', e);
@@ -338,16 +340,35 @@ export default function FilaFechamento() {
     mudarParam('ordcol', atual && atual.coluna === c && atual.dir === dir ? null : `${c}:${dir}`);
   }
 
+  /** Cria outra linha para o mesmo serviço (outra NSMP ou NSMC) e já a abre para preencher. */
+  async function duplicar(n: Nsis) {
+    if (duplicando) return;
+    setDuplicando(chaveLinha(n.servico, n.parte));
+    setErro(null);
+    try {
+      const parte = await duplicarLinha(n.servico);
+      recarregar();
+      mudarParams({ etapa: 'A_FECHAR', nsis: n.servico, linha: String(parte) });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Falha ao duplicar a linha.');
+    } finally {
+      setDuplicando(null);
+    }
+  }
+
   /** Exclui o serviço da linha (quem tem o módulo Manutenção; o banco confere de novo). Pede confirmação e guarda cópia no registro de ações. */
   async function excluirLinha(n: Nsis) {
     if (excluindo) return;
     const itens = n.qtd_itens === 0 ? 'sem códigos lançados' : n.qtd_itens === 1 ? '1 código lançado' : `${n.qtd_itens} códigos lançados`;
-    if (!confirm(`Excluir a ${n.tipo_serv} ${n.servico} (${itens}) da fila?\n\nOs códigos lançados vão junto. Uma cópia fica guardada no registro de ações.`)) return;
-    setExcluindo(n.servico);
+    // serviço com várias linhas: sai só esta
+    const varias = n.qtd_partes > 1;
+    const nome = `${varias ? `linha ${n.posicao} de ${n.qtd_partes} da ` : ''}${n.tipo_serv} ${n.servico}`;
+    if (!confirm(`Excluir a ${nome} (${itens}) da fila?\n\nOs códigos lançados vão junto. Uma cópia fica guardada no registro de ações.`)) return;
+    setExcluindo(chaveLinha(n.servico, n.parte));
     setErro(null);
     try {
-      await excluirNsis(n.servico);
-      if (aberta === n.servico) mudarParam('nsis', null);
+      await excluirNsis(n.servico, varias ? n.parte : undefined);
+      if (aberta === n.servico) fecharPainel();
       recarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : `Falha ao excluir a ${n.tipo_serv}.`);
@@ -570,18 +591,20 @@ export default function FilaFechamento() {
                     </td></tr>
                   )}
                   {linhas.map((n) => {
-                    const rep = repetidos[n.servico];
+                    const linha = chaveLinha(n.servico, n.parte);
+                    const rep = repetidos[linha];
                     return (
-                    <tr key={n.servico} onClick={() => {
+                    <tr key={linha} onClick={() => {
                       // texto selecionado: a pessoa está copiando a célula, não abrindo a NSIS
                       if (window.getSelection()?.toString()) return;
-                      abrirPainel(n.servico, false);
+                      abrirPainel(n.servico, n.parte, false);
                     }}
                       title={rep ? rep.map((r) => `${r.tipo} ${r.numero} também ${textoServicos(r.servicos)}`).join('\n') : undefined}
-                      className={`group ${aberta === n.servico ? 'selecionada' : ''} ${rep ? 'duplicada' : ''}`}>
-                      {colunas.map((id) => <Celula key={id} id={id} n={n} descricoes={descricoes[n.servico]} repetidos={rep} />)}
+                      className={`group ${aberta === n.servico && parteAberta === n.parte ? 'selecionada' : ''} ${rep ? 'duplicada' : ''}`}>
+                      {colunas.map((id) => <Celula key={id} id={id} n={n} descricoes={descricoes[linha]} repetidos={rep} />)}
                       <td className="grade-fixa text-right cursor-default" onClick={(ev) => ev.stopPropagation()}>
-                        <AcoesLinha n={n} onAbrir={(detalhes) => abrirPainel(n.servico, detalhes)} onExcluir={() => excluirLinha(n)} excluindo={excluindo === n.servico} />
+                        <AcoesLinha n={n} onAbrir={(detalhes) => abrirPainel(n.servico, n.parte, detalhes)} onExcluir={() => excluirLinha(n)} excluindo={excluindo === linha}
+                          onDuplicar={() => duplicar(n)} duplicando={duplicando === linha} />
                       </td>
                     </tr>
                     );
@@ -595,10 +618,10 @@ export default function FilaFechamento() {
       </>
 
       {aberta && (
-        <PainelNsis key={`${aberta}-${detalhesAbertos}`} servico={aberta} detalhesInicial={detalhesAbertos}
-          onFechar={() => mudarParam('nsis', null)} onAlterado={recarregar} />
+        <PainelNsis key={`${aberta}-${parteAberta}-${detalhesAbertos}`} servico={aberta} parte={parteAberta} detalhesInicial={detalhesAbertos}
+          onFechar={fecharPainel} onAlterado={recarregar} />
       )}
-      {novaAberta && <ModalNovaNsis tipo={lista} onFechar={() => setNovaAberta(false)} onCriada={(s) => { setNovaAberta(false); mudarParam('nsis', s); recarregar(); }} />}
+      {novaAberta && <ModalNovaNsis tipo={lista} onFechar={() => setNovaAberta(false)} onCriada={(s) => { setNovaAberta(false); abrirPainel(s, 1, false); recarregar(); }} />}
     </div>
   );
 }
@@ -612,11 +635,19 @@ function Celula({ id, n, descricoes, repetidos }: { id: ColunaFluxo; n: Nsis; de
   switch (id) {
     case 'servico': return (
       <td className="font-codigo font-bold text-[#0f2544]">
-        <span className="inline-flex items-center gap-1.5">{n.servico}<CopiarNumero valor={n.servico} /></span>
+        <span className="inline-flex items-center gap-1.5">
+          {n.servico}
+          {n.qtd_partes > 1 && (
+            <span title={`Linha ${n.posicao} de ${n.qtd_partes} deste serviço`} className="rounded bg-[#e2e8f0] px-1 font-sans text-[10px] font-bold text-[#475569]">
+              {n.posicao}/{n.qtd_partes}
+            </span>
+          )}
+          <CopiarNumero valor={n.servico} />
+        </span>
       </td>
     );
     case 'tipo_serv': return <td className="font-bold">{n.tipo_serv}</td>;
-    case 'localidade': return <td title={n.localidade ? `Localidade ${n.localidade}` : undefined}>{n.localidade ? rotuloLocalidade(n.localidade) : vazio}</td>;
+    case 'supervisor': return <td className="whitespace-nowrap">{n.supervisor || vazio}</td>;
     case 'nsmps': return <td className="!text-[#7c3aed]"><Numeros valor={n.nsmps} falta={n.qtd_itens > 0 && n.itens_sem_nsmp > 0} repetidos={repetidosDe(nsri ? ['NSMC'] : ['NSMP'])} /></td>;
     case 'equipes': return <td><Numeros valor={n.equipes} falta={false} /></td>;
     // NSRI: a NSMC é o NSPR (NSIS antigas guardavam só no NSMP)
@@ -706,7 +737,9 @@ const BOTAO_AZUL = `${BOTAO} bg-[#1d4ed8] text-white hover:bg-[#1e40af]`;
  * Grupo de ações da linha, como na lista de Instalações do Visão de Dono: botão secundário "Ver detalhes"
  * e o botão da etapa (o que a pessoa faz agora). Ele abre a janela da NSIS, onde a etapa é preenchida.
  */
-function AcoesLinha({ n, onAbrir, onExcluir, excluindo }: { n: Nsis; onAbrir: (detalhes: boolean) => void; onExcluir: () => void; excluindo: boolean }) {
+function AcoesLinha({ n, onAbrir, onExcluir, excluindo, onDuplicar, duplicando }: {
+  n: Nsis; onAbrir: (detalhes: boolean) => void; onExcluir: () => void; excluindo: boolean; onDuplicar: () => void; duplicando: boolean;
+}) {
   const { acesso } = useSessao();
   const detalhes = <button type="button" onClick={() => onAbrir(true)} className={BOTAO_SEC}>Ver detalhes</button>;
   const fazer = (rotulo: string, classe: string) => <button type="button" onClick={() => onAbrir(false)} className={classe}>{rotulo}</button>;
@@ -721,8 +754,18 @@ function AcoesLinha({ n, onAbrir, onExcluir, excluindo }: { n: Nsis; onAbrir: (d
   return (
     <div className="flex items-center justify-end gap-1.5">
       {botoes}
+      {temModulo(acesso, 'fechamento') && n.qtd_itens > 0 && !n.sem_cobranca && (
+        <button type="button" onClick={onDuplicar} disabled={duplicando}
+          title={`Duplicar a linha: outra ${n.tipo_serv === 'NSRI' ? 'NSMC' : 'NSMP'} para o mesmo serviço`}
+          aria-label={`Duplicar a linha da ${n.tipo_serv} ${n.servico}`}
+          className={`${BOTAO_SEC} inline-flex items-center justify-center gap-1 disabled:opacity-50`}>
+          {duplicando ? <Loader2 size={13} className="animate-spin" /> : <CopyPlus size={13} />}
+          Duplicar
+        </button>
+      )}
       {temModulo(acesso, 'fechamento') && (
-        <button type="button" onClick={onExcluir} disabled={excluindo} title={`Excluir ${n.tipo_serv}`} aria-label={`Excluir a ${n.tipo_serv} ${n.servico}`}
+        <button type="button" onClick={onExcluir} disabled={excluindo} title={n.qtd_partes > 1 ? 'Excluir esta linha' : `Excluir ${n.tipo_serv}`}
+          aria-label={n.qtd_partes > 1 ? `Excluir a linha ${n.posicao} da ${n.tipo_serv} ${n.servico}` : `Excluir a ${n.tipo_serv} ${n.servico}`}
           className={`${BOTAO} inline-flex items-center justify-center gap-1 border border-[#e2e8f0] bg-[#f8fafc] text-erro hover:border-erro hover:bg-erro-fundo disabled:opacity-50`}>
           {excluindo ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
           Excluir

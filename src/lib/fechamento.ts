@@ -93,7 +93,15 @@ export interface Nsis {
   supervisor_equipe: string | null;
   /** data de lançamento no Salesforce, YYYY-MM-DD */
   data_lancamento_sf: string | null;
+  /** linha do serviço na fila: um serviço com duas NSMP / NSMC tem duas */
+  parte: number;
+  /** ordem desta linha dentro do serviço (1, 2…) e quantas ele tem */
+  posicao: number;
+  qtd_partes: number;
 }
+
+/** Identifica uma linha da fila (um serviço pode ter várias). */
+export const chaveLinha = (servico: string, parte: number) => `${servico}/${parte}`;
 
 /**
  * Uma NSIS segue o fluxo novo quando está marcada no banco ou quando está em "A fechar" sem nenhum item
@@ -113,27 +121,28 @@ export function ehFluxoNovo(
 }
 
 /**
- * Descrições dos itens de cada NSIS (sem repetir), para a coluna Observação da fila quando a NSIS não tem
+ * Descrições dos itens de cada linha (sem repetir), para a coluna Observação da fila quando a NSIS não tem
  * observação do GDIS: o texto do que foi feito fica nos itens.
  */
 export async function descricoesDosItens(servicos: string[]): Promise<Record<string, string[]>> {
   if (servicos.length === 0) return {};
   const { data, error } = await supabase
-    .from('neo_nsis_itens').select('servico, descricao').in('servico', servicos).order('criado_em', { ascending: true });
+    .from('neo_nsis_itens').select('servico, parte, descricao').in('servico', servicos).order('criado_em', { ascending: true });
   if (error) throw error;
-  const porServico: Record<string, string[]> = {};
-  for (const { servico, descricao } of (data ?? []) as { servico: string; descricao: string | null }[]) {
+  const porLinha: Record<string, string[]> = {};
+  for (const { servico, parte, descricao } of (data ?? []) as { servico: string; parte?: number; descricao: string | null }[]) {
     const texto = (descricao ?? '').trim();
     if (!texto) continue;
-    const lista = (porServico[servico] ??= []);
+    const lista = (porLinha[chaveLinha(servico, parte ?? 1)] ??= []);
     if (!lista.includes(texto)) lista.push(texto);
   }
-  return porServico;
+  return porLinha;
 }
 
 export interface ItemNsis {
   id: string;
   servico: string;
+  parte: number;
   descricao: string;
   codigo: string | null;
   /** quantidade executada do código (vãos, árvores, peças…) */
@@ -154,7 +163,7 @@ export interface ItemNsis {
   atualizado_em: string;
 }
 
-export type ItemNsisCampos = Omit<ItemNsis, 'id' | 'servico' | 'criado_em' | 'atualizado_em'>;
+export type ItemNsisCampos = Omit<ItemNsis, 'id' | 'servico' | 'parte' | 'criado_em' | 'atualizado_em'>;
 
 // numeric chega do PostgREST como número, mas a view soma em numeric e o
 // count em bigint — normalizamos tudo para number.
@@ -167,6 +176,7 @@ const NUMERICOS_NSIS = [
 function normalizarNsis(r: Record<string, unknown>): Nsis {
   const n = { ...r } as Record<string, unknown>;
   for (const c of NUMERICOS_NSIS) n[c] = Number(n[c] ?? 0);
+  for (const c of ['parte', 'posicao', 'qtd_partes']) n[c] = Number(n[c] ?? 1);
   n.valor_us_reais = n.valor_us_reais === null || n.valor_us_reais === undefined ? null : Number(n.valor_us_reais);
   return n as unknown as Nsis;
 }
@@ -178,6 +188,7 @@ function normalizarItem(r: Record<string, unknown>): ItemNsis {
   }
   i.quantidade = Number(i.quantidade ?? 1);
   i.fator = Number(i.fator ?? 1);
+  i.parte = Number(i.parte ?? 1);
   return i as unknown as ItemNsis;
 }
 
@@ -242,7 +253,7 @@ export interface FiltrosNsis {
 
 /** Coluna da lista → coluna da view neo_vw_nsis. */
 const COLUNA_VIEW: Record<ColunaFluxo, string> = {
-  servico: 'servico', tipo_serv: 'tipo_serv', localidade: 'localidade', termino: 'termino', equipes: 'equipes',
+  servico: 'servico', tipo_serv: 'tipo_serv', supervisor: 'supervisor', termino: 'termino', equipes: 'equipes',
   nsmps: 'nsmps', nsprs: 'nsprs', valor_lancamento: 'valor_inicial_total',
   valor_pago: 'valor_final_total', data_lancamento_sf: 'data_lancamento_sf', faturas: 'faturas',
   observacao: 'observacao', etapa: 'etapa',
@@ -313,13 +324,14 @@ function aplicarFiltros<Q extends { eq: Function; ilike: Function; or: Function;
   if (semOrdem) return q;
   if (f.ordemColuna && f.ordemColuna.coluna in COLUNA_VIEW) {
     const col = COLUNA_VIEW[f.ordemColuna.coluna];
-    if (col === 'servico') return q.order('servico', { ascending: f.ordemColuna.dir === 'asc' });
-    return q.order(col, { ascending: f.ordemColuna.dir === 'asc', nullsFirst: false }).order('servico', { ascending: true });
+    if (col === 'servico') return q.order('servico', { ascending: f.ordemColuna.dir === 'asc' }).order('parte', { ascending: true });
+    return q.order(col, { ascending: f.ordemColuna.dir === 'asc', nullsFirst: false }).order('servico', { ascending: true }).order('parte', { ascending: true });
   }
   const ordem = f.ordem ?? 'termino_desc';
   if (ordem === 'servico') q = q.order('servico', { ascending: true });
   else q = q.order('termino', { ascending: ordem === 'termino_asc', nullsFirst: false }).order('servico', { ascending: true });
-  return q;
+  // linhas do mesmo serviço juntas e sempre na mesma ordem (a paginação não repete nem pula)
+  return q.order('parte', { ascending: true });
 }
 
 /** Página da fila de NSIS. Refaz na página 1 se a lista encolheu (PGRST103). */
@@ -395,7 +407,7 @@ export async function resumoDaSelecao(f: FiltrosNsis): Promise<ResumoSelecao> {
   for (let pagina = 0; pagina < 50; pagina++) {
     const from = pagina * 1000;
     const { data, error } = await aplicarFiltros(supabase.from('neo_vw_nsis').select(colunas), { ...f, ordemColuna: null }, true)
-      .order('servico', { ascending: true })
+      .order('servico', { ascending: true }).order('parte', { ascending: true })
       .range(from, from + 999);
     if (error) throw new Error('Falha ao somar a seleção: ' + error.message);
     const linhas = (data ?? []) as unknown as Record<string, unknown>[];
@@ -445,7 +457,7 @@ export async function valoresDaColuna(coluna: ColunaFluxo, filtros: FiltrosNsis)
   for (let pagina = 0; pagina < 20; pagina++) {
     const from = pagina * 1000;
     const { data, error } = await aplicarFiltros(supabase.from('neo_vw_nsis').select(col), base, true)
-      .order('servico', { ascending: true })
+      .order('servico', { ascending: true }).order('parte', { ascending: true })
       .range(from, from + 999);
     if (error) throw new Error('Falha ao carregar os valores da coluna: ' + error.message);
     const linhas = (data ?? []) as unknown as Record<string, unknown>[];
@@ -538,11 +550,11 @@ export async function getResumoFaturas(): Promise<ResumoFatura[]> {
   }));
 }
 
-export async function getNsis(servico: string): Promise<{ nsis: Nsis; itens: ItemNsis[] }> {
+export async function getNsis(servico: string, parte = 1): Promise<{ nsis: Nsis; itens: ItemNsis[] }> {
   const [{ data: n, error: e1 }, { data: it, error: e2 }] = await Promise.all([
-    supabase.from('neo_vw_nsis').select('*').eq('servico', servico).single(),
+    supabase.from('neo_vw_nsis').select('*').eq('servico', servico).eq('parte', parte).single(),
     // códigos gravados juntos têm o mesmo criado_em: o código desempata a ordem
-    supabase.from('neo_nsis_itens').select('*').eq('servico', servico).order('criado_em', { ascending: true }).order('codigo', { ascending: true }),
+    supabase.from('neo_nsis_itens').select('*').eq('servico', servico).eq('parte', parte).order('criado_em', { ascending: true }).order('codigo', { ascending: true }),
   ]);
   if (e1) throw new Error('Falha ao abrir a NSIS: ' + e1.message);
   if (e2) throw new Error('Falha ao carregar os itens: ' + e2.message);
@@ -552,8 +564,8 @@ export async function getNsis(servico: string): Promise<{ nsis: Nsis; itens: Ite
 // ─── Edição ─────────────────────────────────────────────────────────────────
 
 /** Grava todos os códigos do lançamento de uma vez: ou entram todos, ou nenhum. */
-export async function criarItens(servico: string, itens: (Partial<ItemNsisCampos> & { descricao: string })[]): Promise<void> {
-  const { error } = await supabase.from('neo_nsis_itens').insert(itens.map((campos) => ({ servico, ...campos })));
+export async function criarItens(servico: string, itens: (Partial<ItemNsisCampos> & { descricao: string })[], parte = 1): Promise<void> {
+  const { error } = await supabase.from('neo_nsis_itens').insert(itens.map((campos) => ({ servico, parte, ...campos })));
   if (error) throw new Error('Falha ao salvar o lançamento: ' + error.message);
 }
 
@@ -584,6 +596,23 @@ export async function confirmarPago(itens: ItemNsis[], nspr: string, total: numb
 }
 
 // ─── Fluxo novo da fila ─────────────────────────────────────────────────────
+
+/** Grava o que é de uma linha (supervisor, data do Salesforce, marca do fluxo): a 1 fica na NSIS, as outras em neo_nsis_partes. */
+async function atualizarLinha(
+  servico: string, parte: number, patch: { fluxo_novo?: true; supervisor_equipe?: string | null; data_lancamento_sf?: string | null },
+): Promise<{ message: string } | null> {
+  const { error } = parte === 1
+    ? await supabase.from('neo_nsis').update(patch).eq('servico', servico)
+    : await supabase.from('neo_nsis_partes').update(patch).eq('servico', servico).eq('parte', parte);
+  return error;
+}
+
+/** Cria uma linha em branco para o mesmo serviço (outra NSMP ou NSMC) e devolve a parte dela. */
+export async function duplicarLinha(servico: string): Promise<number> {
+  const { data, error } = await supabase.rpc('neo_duplicar_linha', { p_servico: servico });
+  if (error) throw new Error('Falha ao duplicar a linha: ' + error.message);
+  return Number(data);
+}
 
 /** Supervisor da frota da equipe (neo_disp_frotas); null se a equipe não for um número de frota conhecida. */
 export async function supervisorDaEquipe(equipe: string): Promise<string | null> {
@@ -623,14 +652,11 @@ export async function fecharEtapa1(
 
   // Primeiro a NSIS: marca o fluxo novo e grava o supervisor. Se os itens falharem em seguida (tudo-ou-nada),
   // a NSIS fica sem itens em "A fechar", que é o estado de antes.
-  const { error } = await supabase
-    .from('neo_nsis')
-    .update({ fluxo_novo: true, supervisor_equipe: dados.supervisor?.trim() || null })
-    .eq('servico', nsis.servico);
+  const error = await atualizarLinha(nsis.servico, nsis.parte, { fluxo_novo: true, supervisor_equipe: dados.supervisor?.trim() || null });
   if (error) throw new Error('Falha ao gravar a equipe e o supervisor: ' + error.message);
 
   try {
-    await criarItens(nsis.servico, itens);
+    await criarItens(nsis.servico, itens, nsis.parte);
   } catch (e) {
     throw new Error('Falha ao salvar os códigos: ' + (e instanceof Error ? e.message.replace(/^Falha ao salvar o lançamento: /, '') : String(e)));
   }
@@ -649,13 +675,13 @@ export async function informarNspr(itens: ItemNsis[], nspr: string, valorPagoUS:
   if (itens.length < 1) throw new Error('A NSIS não tem códigos lançados.');
   const marca: { fluxo_novo: true; supervisor_equipe?: string } = { fluxo_novo: true };
   if (supervisor?.trim()) marca.supervisor_equipe = supervisor.trim();
-  const { error } = await supabase.from('neo_nsis').update(marca).eq('servico', itens[0].servico);
+  const error = await atualizarLinha(itens[0].servico, itens[0].parte, marca);
   if (error) throw new Error('Falha ao atualizar a NSIS: ' + error.message);
   await confirmarPago(itens, numero, valorPagoUS);
 }
 
 /** Etapa 3: data de lançamento no Salesforce (YYYY-MM-DD), não vazia e não futura (fuso de Brasília). */
-export async function informarLancamentoSf(servico: string, data: string): Promise<void> {
+export async function informarLancamentoSf(servico: string, data: string, parte = 1): Promise<void> {
   const dia = (data ?? '').trim();
   if (!dia) throw new Error('Informe a data de lançamento no Salesforce.');
   const [a, m, d] = dia.split('-').map(Number);
@@ -663,7 +689,7 @@ export async function informarLancamentoSf(servico: string, data: string): Promi
   if (!real) throw new Error('Data de lançamento inválida.');
   const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
   if (dia > hoje) throw new Error('A data de lançamento não pode ser futura.');
-  const { error } = await supabase.from('neo_nsis').update({ data_lancamento_sf: dia }).eq('servico', servico);
+  const error = await atualizarLinha(servico, parte, { data_lancamento_sf: dia });
   if (error) throw new Error('Falha ao salvar a data de lançamento: ' + error.message);
 }
 
@@ -682,8 +708,8 @@ export async function desfazerNspr(itens: ItemNsis[]): Promise<void> {
 }
 
 /** Desfaz a etapa 3: apaga a data de lançamento no Salesforce; a NSIS volta para "Aguardando Salesforce". */
-export async function desfazerLancamentoSf(servico: string): Promise<void> {
-  const { error } = await supabase.from('neo_nsis').update({ data_lancamento_sf: null }).eq('servico', servico);
+export async function desfazerLancamentoSf(servico: string, parte = 1): Promise<void> {
+  const error = await atualizarLinha(servico, parte, { data_lancamento_sf: null });
   if (error) throw new Error('Falha ao desfazer a data de lançamento: ' + error.message);
 }
 
@@ -729,10 +755,10 @@ export async function corrigirEtapa1(
     if (id) await atualizarItem(id, comum);
     else novos.push({ ...comum, nspr: nsri ? nsmp : nspr, fatura, valor_final: null, us_adicional: null, observacao: null });
   }
-  if (novos.length > 0) await criarItens(nsis.servico, novos);
+  if (novos.length > 0) await criarItens(nsis.servico, novos, nsis.parte);
 
   if (totalPago !== null && (nsri || nspr)) {
-    const { data, error } = await supabase.from('neo_nsis_itens').select('*').eq('servico', nsis.servico).order('criado_em', { ascending: true }).order('codigo', { ascending: true });
+    const { data, error } = await supabase.from('neo_nsis_itens').select('*').eq('servico', nsis.servico).eq('parte', nsis.parte).order('criado_em', { ascending: true }).order('codigo', { ascending: true });
     if (error) throw new Error('Falha ao recarregar os itens: ' + error.message);
     const finais = (data ?? []).map(normalizarItem);
     const partes = ratearPago(finais, totalPago);
@@ -741,10 +767,7 @@ export async function corrigirEtapa1(
     if (e2) throw new Error('Falha ao redistribuir o valor pago: ' + e2.message);
   }
 
-  const { error } = await supabase
-    .from('neo_nsis')
-    .update({ supervisor_equipe: dados.supervisor?.trim() || null })
-    .eq('servico', nsis.servico);
+  const error = await atualizarLinha(nsis.servico, nsis.parte, { supervisor_equipe: dados.supervisor?.trim() || null });
   if (error) throw new Error('Os códigos foram salvos, mas falhou gravar o supervisor: ' + error.message);
 }
 
@@ -753,9 +776,12 @@ export async function excluirItem(id: string): Promise<void> {
   if (error) throw new Error('Falha ao excluir o item: ' + error.message);
 }
 
-/** Quem tem o módulo Manutenção (o banco confere): apaga o serviço e os itens, guardando cópia em neo_nsis_log. */
-export async function excluirNsis(servico: string): Promise<void> {
-  const { error } = await supabase.rpc('neo_excluir_nsis', { p_servico: servico });
+/**
+ * Quem tem o módulo Manutenção (o banco confere): apaga o serviço e os itens, guardando cópia em neo_nsis_log.
+ * Com `parte` (serviço com várias linhas), apaga só aquela linha.
+ */
+export async function excluirNsis(servico: string, parte?: number): Promise<void> {
+  const { error } = await supabase.rpc('neo_excluir_nsis', { p_servico: servico, ...(parte ? { p_parte: parte } : {}) });
   if (error) throw new Error('Falha ao excluir o serviço: ' + error.message);
 }
 
@@ -763,8 +789,8 @@ export async function excluirNsis(servico: string): Promise<void> {
 export const ETAPAS_DE_DESTINO: Etapa[] = ['A_FECHAR', 'AGUARDANDO_NSPR', 'AGUARDANDO_SALESFORCE', 'AGUARDANDO_APROPRIACAO'];
 
 /** Só ADMIN (a função do banco confere): volta a NSIS do fluxo novo para uma etapa anterior e apaga o que as seguintes informaram. */
-export async function moverEtapa(servico: string, etapa: Etapa): Promise<void> {
-  const { error } = await supabase.rpc('neo_mover_etapa', { p_servico: servico, p_etapa: etapa });
+export async function moverEtapa(servico: string, etapa: Etapa, parte = 1): Promise<void> {
+  const { error } = await supabase.rpc('neo_mover_etapa', { p_servico: servico, p_etapa: etapa, p_parte: parte });
   if (error) throw new Error('Falha ao mover a etapa: ' + error.message);
 }
 
@@ -851,7 +877,7 @@ export async function exportarFechamento(filtros: FiltrosNsis): Promise<void> {
   }
 
   const itensPorServico = new Map<string, ItemNsis[]>();
-  const servicos = nsis.map((n) => n.servico);
+  const servicos = [...new Set(nsis.map((n) => n.servico))];
   for (let i = 0; i < servicos.length; i += 200) {
     const { data, error } = await supabase
       .from('neo_nsis_itens')
@@ -861,15 +887,16 @@ export async function exportarFechamento(filtros: FiltrosNsis): Promise<void> {
       .order('codigo', { ascending: true });
     if (error) throw new Error('Falha ao exportar os itens: ' + error.message);
     for (const it of (data ?? []).map(normalizarItem)) {
-      const lista = itensPorServico.get(it.servico) ?? [];
+      const chave = chaveLinha(it.servico, it.parte);
+      const lista = itensPorServico.get(chave) ?? [];
       lista.push(it);
-      itensPorServico.set(it.servico, lista);
+      itensPorServico.set(chave, lista);
     }
   }
 
   const linhas: Record<string, unknown>[] = [];
   for (const n of nsis) {
-    const itens = itensPorServico.get(n.servico) ?? [];
+    const itens = itensPorServico.get(chaveLinha(n.servico, n.parte)) ?? [];
     const base = {
       'Serviço': n.servico,
       'Tipo de Serv.': n.tipo_serv,

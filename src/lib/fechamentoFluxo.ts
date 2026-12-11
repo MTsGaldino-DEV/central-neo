@@ -7,15 +7,15 @@
 import type { Etapa } from './fechamento';
 
 export type ColunaFluxo =
-  | 'servico' | 'tipo_serv' | 'localidade' | 'termino' | 'equipes'
+  | 'servico' | 'tipo_serv' | 'supervisor' | 'termino' | 'equipes'
   | 'nsmps' | 'nsprs' | 'valor_lancamento' | 'valor_pago' | 'data_lancamento_sf' | 'faturas' | 'observacao' | 'etapa';
 
 export const COLUNAS_FLUXO: { id: ColunaFluxo; rotulo: string; numero?: boolean }[] = [
   { id: 'servico', rotulo: 'N° Serviço' },
   { id: 'tipo_serv', rotulo: 'Tipo' },
-  { id: 'localidade', rotulo: 'Localidade' },
   { id: 'termino', rotulo: 'DT execução' },
   { id: 'equipes', rotulo: 'Equipe' },
+  { id: 'supervisor', rotulo: 'Supervisor' },
   { id: 'nsmps', rotulo: 'NSMP' },
   { id: 'nsprs', rotulo: 'NSPR/NSMC' },
   { id: 'valor_lancamento', rotulo: 'Lançamento Salesforce', numero: true },
@@ -26,13 +26,14 @@ export const COLUNAS_FLUXO: { id: ColunaFluxo; rotulo: string; numero?: boolean 
   { id: 'etapa', rotulo: 'Etapa' },
 ];
 
-const BASE: ColunaFluxo[] = ['servico', 'tipo_serv', 'localidade', 'termino'];
-const APOS_NSMP: ColunaFluxo[] = ['equipes', 'nsmps'];
+const BASE: ColunaFluxo[] = ['servico', 'tipo_serv', 'termino'];
+// informada a equipe, o supervisor aparece ao lado dela
+const APOS_NSMP: ColunaFluxo[] = ['equipes', 'supervisor', 'nsmps'];
 const APOS_NSPR: ColunaFluxo[] = ['nsprs', 'valor_pago'];
 
-/** Colunas de hoje, usadas pelo histórico (nunca localidade nem data de lançamento). */
+/** Colunas de hoje, usadas pelo histórico (nunca data de lançamento). */
 const COLUNAS_HISTORICO: ColunaFluxo[] = [
-  'servico', 'tipo_serv', 'nsmps', 'equipes', 'nsprs', 'termino', 'valor_lancamento', 'valor_pago', 'faturas', 'observacao', 'etapa',
+  'servico', 'tipo_serv', 'nsmps', 'equipes', 'supervisor', 'nsprs', 'termino', 'valor_lancamento', 'valor_pago', 'faturas', 'observacao', 'etapa',
 ];
 
 /** A fila de fechamento separa NSIS e NSRI: cada lista tem o próprio fluxo. */
@@ -72,7 +73,7 @@ function colunasDaEtapa(etapa: Etapa | 'TODAS', historico: boolean): ColunaFluxo
   if (etapa === 'AGUARDANDO_NSPR') return [...BASE, ...APOS_NSMP, 'etapa'];
   if (historico) return [...COLUNAS_HISTORICO];
   switch (etapa) {
-    case 'A_FECHAR': return [...BASE, 'observacao', 'etapa'];
+    case 'A_FECHAR': return ['servico', 'tipo_serv', 'supervisor', 'termino', 'observacao', 'etapa'];
     case 'AGUARDANDO_SALESFORCE': return [...BASE, ...APOS_NSMP, ...APOS_NSPR, 'etapa'];
     case 'AGUARDANDO_APROPRIACAO': return [...BASE, ...APOS_NSMP, ...APOS_NSPR, 'data_lancamento_sf', 'etapa'];
     case 'FATURADA': return [...BASE, ...APOS_NSMP, ...APOS_NSPR, 'data_lancamento_sf', 'faturas', 'etapa'];

@@ -11,8 +11,8 @@ const { COLUNAS_FLUXO, colunasVisiveis } = require('../src/lib/fechamentoFluxo.t
 assert.deepEqual(
   COLUNAS_FLUXO.map((c) => [c.id, c.rotulo]),
   [
-    ['servico', 'N° Serviço'], ['tipo_serv', 'Tipo'], ['localidade', 'Localidade'], ['termino', 'DT execução'],
-    ['equipes', 'Equipe'], ['nsmps', 'NSMP'], ['nsprs', 'NSPR/NSMC'],
+    ['servico', 'N° Serviço'], ['tipo_serv', 'Tipo'], ['termino', 'DT execução'],
+    ['equipes', 'Equipe'], ['supervisor', 'Supervisor'], ['nsmps', 'NSMP'], ['nsprs', 'NSPR/NSMC'],
     ['valor_lancamento', 'Lançamento Salesforce'], ['valor_pago', 'Valor pago'], ['data_lancamento_sf', 'Data lançamento SF'],
     ['faturas', 'Apropriação'], ['observacao', 'Observação'], ['etapa', 'Etapa'],
   ],
@@ -22,14 +22,15 @@ assert.deepEqual(
 // ─── Fluxo novo: colunas acumulam por etapa, Etapa sempre por último ───────
 const novo = (etapa) => colunasVisiveis(etapa, false);
 
-assert.deepEqual(novo('A_FECHAR'), ['servico', 'tipo_serv', 'localidade', 'termino', 'observacao', 'etapa']);
-assert.deepEqual(novo('AGUARDANDO_NSPR'), ['servico', 'tipo_serv', 'localidade', 'termino', 'equipes', 'nsmps', 'etapa']);
+// Localidade saiu da grade (12/2026); o Supervisor fica ao lado da Equipe (e no lugar dela em "A fechar", que ainda não tem equipe)
+assert.deepEqual(novo('A_FECHAR'), ['servico', 'tipo_serv', 'supervisor', 'termino', 'observacao', 'etapa']);
+assert.deepEqual(novo('AGUARDANDO_NSPR'), ['servico', 'tipo_serv', 'termino', 'equipes', 'supervisor', 'nsmps', 'etapa']);
 assert.deepEqual(novo('AGUARDANDO_SALESFORCE'),
-  ['servico', 'tipo_serv', 'localidade', 'termino', 'equipes', 'nsmps', 'nsprs', 'valor_pago', 'etapa']);
+  ['servico', 'tipo_serv', 'termino', 'equipes', 'supervisor', 'nsmps', 'nsprs', 'valor_pago', 'etapa']);
 assert.deepEqual(novo('AGUARDANDO_APROPRIACAO'),
-  ['servico', 'tipo_serv', 'localidade', 'termino', 'equipes', 'nsmps', 'nsprs', 'valor_pago', 'data_lancamento_sf', 'etapa']);
+  ['servico', 'tipo_serv', 'termino', 'equipes', 'supervisor', 'nsmps', 'nsprs', 'valor_pago', 'data_lancamento_sf', 'etapa']);
 assert.deepEqual(novo('FATURADA'),
-  ['servico', 'tipo_serv', 'localidade', 'termino', 'equipes', 'nsmps', 'nsprs', 'valor_pago', 'data_lancamento_sf', 'faturas', 'etapa']);
+  ['servico', 'tipo_serv', 'termino', 'equipes', 'supervisor', 'nsmps', 'nsprs', 'valor_pago', 'data_lancamento_sf', 'faturas', 'etapa']);
 assert.deepEqual(novo('TODAS'), COLUNAS_FLUXO.map((c) => c.id).filter((id) => id !== 'valor_lancamento'), 'Todas mostra todas as colunas, menos o Lançamento Salesforce');
 
 // Observação do GDIS só na primeira etapa (A fechar) e em Todas
@@ -44,15 +45,15 @@ for (const etapa of ['A_FECHAR', 'AGUARDANDO_NSPR', 'AGUARDANDO_SALESFORCE', 'AG
   assert.equal(c[c.length - 1], 'etapa', `${etapa}: Etapa fica por último`);
 }
 
-// ─── Histórico: as colunas de hoje, sem localidade nem data de lançamento ──
-const HOJE = ['servico', 'tipo_serv', 'nsmps', 'equipes', 'nsprs', 'termino', 'valor_lancamento', 'valor_pago', 'faturas', 'observacao', 'etapa'];
+// ─── Histórico: as colunas de hoje, sem data de lançamento ──
+const HOJE = ['servico', 'tipo_serv', 'nsmps', 'equipes', 'supervisor', 'nsprs', 'termino', 'valor_lancamento', 'valor_pago', 'faturas', 'observacao', 'etapa'];
 for (const etapa of ['A_FECHAR', 'AGUARDANDO_SALESFORCE', 'AGUARDANDO_APROPRIACAO', 'FATURADA', 'TODAS']) {
   assert.deepEqual(colunasVisiveis(etapa, true), HOJE, `${etapa} histórico: colunas de hoje`);
 }
 // Aguardando NSPR: NSPR, lançamento, valor pago e apropriação ainda não existem, nem no histórico
 assert.deepEqual(colunasVisiveis('AGUARDANDO_NSPR', true), colunasVisiveis('AGUARDANDO_NSPR', false), 'NSPR: mesmas colunas no histórico');
 assert.ok(!colunasVisiveis('TODAS', true).includes('data_lancamento_sf'), 'histórico não tem data de lançamento');
-assert.ok(!colunasVisiveis('TODAS', true).includes('localidade'), 'histórico não tem localidade');
+assert.ok(!COLUNAS_FLUXO.some((c) => c.id === 'localidade'), 'a grade não tem mais Localidade');
 
 // Etapas só do histórico usam o conjunto histórico mesmo sem a marca
 for (const etapa of ['AGUARDANDO_NSMP', 'AGUARDANDO_FATURA', 'SEM_COBRANCA']) {
@@ -73,8 +74,8 @@ for (const etapa of ['A_FECHAR', 'AGUARDANDO_NSPR', 'AGUARDANDO_SALESFORCE', 'FA
   }
 }
 assert.deepEqual(colunasVisiveis('AGUARDANDO_SALESFORCE', false, 'NSRI'),
-  ['servico', 'localidade', 'termino', 'equipes', 'nsprs', 'valor_pago', 'etapa']);
+  ['servico', 'termino', 'equipes', 'supervisor', 'nsprs', 'valor_pago', 'etapa']);
 assert.deepEqual(colunasVisiveis('AGUARDANDO_SALESFORCE', false, 'NSIS'),
-  ['servico', 'localidade', 'termino', 'equipes', 'nsmps', 'nsprs', 'valor_pago', 'etapa']);
+  ['servico', 'termino', 'equipes', 'supervisor', 'nsmps', 'nsprs', 'valor_pago', 'etapa']);
 
 console.log('OK: colunas da fila por etapa (fluxo novo, histórico e listas NSIS/NSRI).');

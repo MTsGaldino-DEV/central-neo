@@ -69,8 +69,8 @@ function lerValorPago(texto: string): number {
 class EnvioCancelado extends Error {}
 
 /** Confere NSMP / NSPR / NSMC repetidas em outro serviço; cancelar na confirmação interrompe o envio. */
-async function conferirRepetidos(conferir: { tipo: TipoNumero; numero: string }[], servico: string) {
-  if (!(await confirmarSemDuplicidade(conferir, servico))) throw new EnvioCancelado();
+async function conferirRepetidos(conferir: { tipo: TipoNumero; numero: string }[], { servico, parte }: Nsis) {
+  if (!(await confirmarSemDuplicidade(conferir, servico, parte))) throw new EnvioCancelado();
 }
 
 /** Grava uma vez por vez: o botão fica desabilitado e um segundo clique não passa pela trava. */
@@ -157,7 +157,7 @@ function ResumoPasso({ passo, titulo, nsis, itens, onCorrigir, onAlterado }: {
     }
     if (passo === 'SF') {
       if (!confirm('Desfazer a data de lançamento no Salesforce? A data será apagada e a NSIS volta para "Aguardando Salesforce".')) return;
-      return executar(() => desfazerLancamentoSf(nsis.servico));
+      return executar(() => desfazerLancamentoSf(nsis.servico, nsis.parte));
     }
     if (!confirm('Desfazer a apropriação? O número da apropriação será apagado e a NSIS volta para "Aguardando apropriação".')) return;
     return executar(() => desfazerApropriacao(itens));
@@ -394,7 +394,7 @@ function FormFechar({ nsis, itens, titulo, corrigindo, onAlterado, onRascunho, o
       const pagoUS = nsri ? lerValorPago(valorPago) : null;
       // na correção, o número que já era deste serviço não pede confirmação de novo
       if (!corrigindo || nsmp.trim() !== (primeiro?.nsmp ?? '').trim()) {
-        await conferirRepetidos([{ tipo: tipoDaPrimeiraEtapa(nsis.tipo_serv), numero: nsmp }], nsis.servico);
+        await conferirRepetidos([{ tipo: tipoDaPrimeiraEtapa(nsis.tipo_serv), numero: nsmp }], nsis);
       }
       // sem ter saído do campo, a consulta ainda não rodou: o supervisor da frota vale mais que o campo à mão
       const daFrota = await consultar(nomeEquipe);
@@ -472,7 +472,7 @@ function FormNspr({ nsis, itens, titulo, corrigindo, onAlterado, onCancelar, onC
         if (!nspr.trim()) throw new Error('Informe a NSPR.');
         const pago = lerValorPago(valor);
         if (!corrigindo || nspr.trim() !== (itens[0]?.nspr ?? '').trim()) {
-          await conferirRepetidos([{ tipo: 'NSPR', numero: nspr }], nsis.servico);
+          await conferirRepetidos([{ tipo: 'NSPR', numero: nspr }], nsis);
         }
         await informarNspr(itens, nspr, pago, nsis.supervisor_equipe ?? nsis.supervisor);
       })}>
@@ -510,7 +510,7 @@ function FormSalesforce({ nsis, titulo, corrigindo, onAlterado, onCancelar, onCo
   return (
     <Formulario titulo={titulo} salvando={envio.salvando} erro={envio.erro} onCancelar={onCancelar}
       dica={corrigindo ? 'Corrigindo o que foi informado nesta etapa.' : 'Informe o dia em que a NSIS foi lançada no Salesforce.'}
-      onEnviar={() => envio.executar(() => informarLancamentoSf(nsis.servico, data))}>
+      onEnviar={() => envio.executar(() => informarLancamentoSf(nsis.servico, data, nsis.parte))}>
       <div className="sm:max-w-xs">
         <label htmlFor="data-sf-fluxo" className={ROTULO_CAMPO}>Data de lançamento no Salesforce</label>
         <input id="data-sf-fluxo" type="date" value={data} max={hojeBrasilia()} onChange={(e) => setData(e.target.value)} className={CAMPO} />
