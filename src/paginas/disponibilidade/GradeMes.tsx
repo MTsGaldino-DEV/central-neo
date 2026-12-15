@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Power, PowerOff } from 'lucide-react';
+import { Flag, FlagOff, Power, PowerOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -15,7 +15,7 @@ import { useCruz } from './useCruz';
 const LETRA_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const curta = (d: Date) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 
-export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar, estados, alterarEquipe, sup, setSup, ver, setVer, abrirDia }: PropsVisao & {
+export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar, estados, alterarEquipe, feriados, alterarFeriado, sup, setSup, ver, setVer, abrirDia }: PropsVisao & {
   ano: number; mes: number; hoje: string; ver: string; setVer: (v: string) => void; abrirDia: (dia: string) => void;
 }) {
   const dias = useMemo(() => diasDoMes(ano, mes), [ano, mes]);
@@ -30,8 +30,8 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
   const foraDoPeriodo = (k: string) => k < INICIO_CONTROLE || k > hoje;
   const visiveis = frotas.filter(f => sup === 'T' || f.supervisor === sup);
   const validos = chaves.filter(k => !foraDoPeriodo(k));
-  // Equipe desativada no dia não precisa de conferência.
-  const conferidos = validos.filter(k => visiveis.every(f => ler(k, f.frota) || equipeDesativada(estados, f.frota, k))).length;
+  // Equipe desativada no dia não precisa de conferência; feriado vale para todas.
+  const conferidos = validos.filter(k => feriados.has(k) || visiveis.every(f => ler(k, f.frota) || equipeDesativada(estados, f.frota, k))).length;
 
   let multaveis = 0, contestaveis = 0;
   const comMulta = new Set<number>();
@@ -79,6 +79,17 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
     setAlvo(null);
   };
   const reativar = () => { if (!alvo) return; alterarEquipe(alvo.frota, alvo.dia, true); setAlvo(null); };
+  const feriadoAlvo = alvo ? feriados.has(alvo.dia) : false;
+  // Feriado vale para a coluna inteira: apaga as marcações de todas as frotas naquele dia, também as de quem trabalha em feriado.
+  const marcarFeriado = () => {
+    if (!alvo) return;
+    const quando = dataDe(alvo.dia).toLocaleDateString('pt-BR');
+    const marcas = frotas.filter(f => ler(alvo.dia, f.frota)).length;
+    if (marcas && !window.confirm(`Marcar ${quando} como feriado para todas as frotas? As ${marcas} ${marcas === 1 ? 'marcação' : 'marcações'} deste dia serão apagadas.`)) return;
+    alterarFeriado(alvo.dia, true);
+    setAlvo(null);
+  };
+  const removerFeriado = () => { if (!alvo) return; alterarFeriado(alvo.dia, false); setAlvo(null); };
 
   return (
     <>
@@ -104,6 +115,7 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
         <span className="inline-flex items-center gap-1.5"><code className="disp-sigla p">&nbsp;&nbsp;</code>Falta conferir</span>
         <span className="inline-flex items-center gap-1.5"><code className="disp-sigla ok">&nbsp;&nbsp;</code>Cadastrou</span>
         <span className="inline-flex items-center gap-1.5"><code className="disp-sigla d">&nbsp;&nbsp;</code>Equipe desativada</span>
+        <span className="inline-flex items-center gap-1.5"><code className="disp-sigla f">&nbsp;&nbsp;</code>Feriado</span>
       </div>
 
       <div className="disp-rolo">
@@ -117,8 +129,8 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
               <tr>
                 <th className="disp-fixa">Frota</th>
                 {dias.map((d, i) => (
-                  <th key={i} className={`${d.getDay() % 6 === 0 ? 'disp-fds' : ''} ${chaves[i] === hoje ? 'disp-hoje' : ''}`}>
-                    <button type="button" data-ir-dia={chaves[i]} disabled={foraDoPeriodo(chaves[i])} title="Abrir este dia na lista">{d.getDate()}<small>{LETRA_SEMANA[d.getDay()]}</small></button>
+                  <th key={i} className={`${d.getDay() % 6 === 0 ? 'disp-fds' : ''} ${chaves[i] === hoje ? 'disp-hoje' : ''} ${feriados.has(chaves[i]) ? 'disp-feriado' : ''}`}>
+                    <button type="button" data-ir-dia={chaves[i]} disabled={foraDoPeriodo(chaves[i])} title={feriados.has(chaves[i]) ? 'Feriado · abrir este dia na lista' : 'Abrir este dia na lista'}>{d.getDate()}<small>{LETRA_SEMANA[d.getDay()]}</small></button>
                   </th>
                 ))}
                 <th className="disp-valor">Valor</th>
@@ -138,6 +150,7 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
                       // Desativada vale até alguém reativar, mas o ícone só aparece nos dias já liberados (até hoje):
                       // dia fora do período fica listrado, sem ícone, e ganha o ícone sozinho quando a agenda abrir.
                       if (!fora && equipeDesativada(estados, f.frota, k)) { cl = 'd'; dicaTxt = inicio + 'equipe desativada'; }
+                      else if (!fora && feriados.has(k)) { cl = 'f'; dicaTxt = inicio + 'feriado · R$ 0'; }
                       else if (!fora) {
                         if (!l) { cl = 'p'; dicaTxt = inicio + 'falta conferir'; }
                         else if (l.situacao === 'CADASTROU') { cl = 'ok'; dicaTxt = inicio + 'cadastrou'; }
@@ -193,10 +206,20 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
                   <Button variant="outline" size="sm" className="w-full font-bold" onClick={reativar}><Power />Reativar a equipe</Button>
                   <p className="mt-2 text-[11.5px] leading-snug text-aco">A partir de {dataDe(alvo.dia).toLocaleDateString('pt-BR')} o quadradinho fica sem dados e a equipe volta a contar.</p>
                 </>
+              ) : feriadoAlvo ? (
+                <>
+                  <p className="mb-3 flex items-start gap-2 text-[13px] leading-snug text-aco"><Flag className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span><b className="text-tinta">Feriado</b> para todas as frotas. O dia não desconta nada e não entra na conta.</span></p>
+                  <Button variant="outline" size="sm" className="w-full font-bold" onClick={removerFeriado}><FlagOff />Remover o feriado</Button>
+                  <p className="mt-2 text-[11.5px] leading-snug text-aco">Sem o feriado, o dia fica em "falta conferir" para todas as frotas.</p>
+                </>
               ) : (
                 <>
-                  <Button variant="outline" size="sm" className="mb-3 border-concluido-marca bg-concluido-fundo text-concluido hover:bg-concluido-fundo hover:text-concluido"
-                    onClick={() => { gravar([{ dia: alvo.dia, frota: alvo.frota, situacao: 'CADASTROU', causa: null, observacao: null }]); setAlvo(null); }}>Cadastrou</Button>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" className="border-concluido-marca bg-concluido-fundo text-concluido hover:bg-concluido-fundo hover:text-concluido"
+                      onClick={() => { gravar([{ dia: alvo.dia, frota: alvo.frota, situacao: 'CADASTROU', causa: null, observacao: null }]); setAlvo(null); }}>Cadastrou</Button>
+                    <Button variant="outline" size="sm" className="font-bold text-aco" onClick={marcarFeriado}
+                      title="Marca o dia inteiro como feriado, para todas as frotas"><Flag />Feriado</Button>
+                  </div>
                   <Motivos valor={valor} causa={lancAlvo?.causa} observacao={lancAlvo?.observacao}
                     onEscolher={(causa, observacao) => { gravar([{ dia: alvo.dia, frota: alvo.frota, situacao: 'OCORRENCIA', causa, observacao }]); setAlvo(null); }}
                     onLimpar={lancAlvo ? () => { desmarcar(alvo.dia, alvo.frota); setAlvo(null); } : undefined} />

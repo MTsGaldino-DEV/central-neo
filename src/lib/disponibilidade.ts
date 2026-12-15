@@ -61,6 +61,21 @@ export async function definirEquipeAtiva(frota: number, dia: string, ativa: bool
   return Number(data ?? 0);
 }
 
+/** Dias marcados como feriado (poucas linhas: um por feriado). */
+export async function lerFeriados(): Promise<string[]> {
+  const { data, error } = await supabase.from('neo_disp_feriados').select('dia').order('dia');
+  // Antes da migration 063 a tabela não existe: a Conferência segue funcionando, só sem feriados.
+  if (error) { if (error.code === 'PGRST205' || error.code === '42P01') return []; throw error; }
+  return ((data ?? []) as { dia: string }[]).map(l => l.dia);
+}
+
+/** Marca ou desmarca o feriado do dia para todas as frotas. Ao marcar, o banco apaga as marcações do dia; devolve quantas. */
+export async function definirFeriado(dia: string, feriado: boolean): Promise<number> {
+  const { data, error } = await supabase.rpc('neo_disp_feriado_alterar', { p_dia: dia, p_feriado: feriado });
+  if (error) throw error;
+  return Number(data ?? 0);
+}
+
 export async function limpar(dia: string, frota: number): Promise<void> {
   const { error } = await supabase.from('neo_disp_lancamentos').delete().eq('dia', dia).eq('frota', frota);
   if (error) throw error;

@@ -4,7 +4,7 @@ import type { Cell, Fill, Font, Row, Worksheet } from 'exceljs';
 import {
   INICIO_CONTROLE, NOMES_MES, SIGLAS, SUPERVISORES, MULTAVEIS, CONTESTAVEIS,
   chaveDia, dataDe, desativadaDesde, diasDoMes, ehMultavel, equipeDesativada,
-  type EstadosEquipe, type Frota, type Lancamento,
+  type EstadosEquipe, type Feriados, type Frota, type Lancamento,
 } from './disponibilidadeRegras';
 
 type Ler = (dia: string, frota: number) => Lancamento | undefined;
@@ -20,6 +20,7 @@ const COR = {
   contesta: { fundo: 'FFEB9C', fonte: '7A4600' },
   falta: { fundo: 'FFFFFF', fonte: '8A8A8A' },
   desativada: { fundo: 'D5DCE0', fonte: '4A5A62' },
+  feriado: { fundo: 'D5DCE0', fonte: '4A5A62' },
 };
 
 const solido = (rgb: string): Fill => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${rgb}` } });
@@ -86,6 +87,7 @@ function legenda(ws: Worksheet, primeiraLinha: number) {
     ['✓', 'Cadastrou', COR.ok],
     ['?', 'Falta conferir', COR.falta],
     ['DES', 'Equipe desativada (não entra na conta)', COR.desativada],
+    ['FER', 'Feriado (vale para todas as frotas, não desconta nada)', COR.feriado],
   ];
   const t = ws.getCell(primeiraLinha, 1);
   t.value = 'Legenda'; t.font = fonte(COR.titulo, { bold: true });
@@ -98,14 +100,14 @@ function legenda(ws: Worksheet, primeiraLinha: number) {
 }
 
 export interface DadosMes {
-  ano: number; mes: number; hoje: string; frotas: Frota[]; valor: number; ler: Ler; estados: EstadosEquipe;
+  ano: number; mes: number; hoje: string; frotas: Frota[]; valor: number; ler: Ler; estados: EstadosEquipe; feriados: Feriados;
   /** 'T' ou o nome do supervisor. */
   sup: string;
   /** 'T' todas as frotas, 'O' só com ocorrência, 'M' só com multa. */
   ver: string;
 }
 
-export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, ler, estados, sup, ver }: DadosMes): Promise<void> {
+export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, ler, estados, feriados, sup, ver }: DadosMes): Promise<void> {
   const dias = diasDoMes(ano, mes);
   const chaves = dias.map(chaveDia);
   const fora = (k: string) => k < INICIO_CONTROLE || k > hoje;
@@ -163,6 +165,7 @@ export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, le
       // Dia fora do período fica cinza, sem marca; a equipe desativada ganha o "DES" sozinha quando o dia for liberado.
       if (fora(k)) { c.fill = solido(COR.cinza); return; }
       if (equipeDesativada(estados, f.frota, k)) { c.value = 'DES'; pintar(c, COR.desativada.fundo, COR.desativada.fonte, { bold: true, size: 9 }); return; }
+      if (feriados.has(k)) { c.value = 'FER'; pintar(c, COR.feriado.fundo, COR.feriado.fonte, { bold: true, size: 9 }); return; }
       if (!l) { c.value = '?'; pintar(c, COR.falta.fundo, COR.falta.fonte); return; }
       if (l.situacao === 'CADASTROU') { c.value = '✓'; pintar(c, COR.ok.fundo, COR.ok.fonte, { bold: true }); return; }
       const m = ehMultavel(l.causa);
@@ -210,7 +213,7 @@ export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, le
   // ---------- Resumo ----------
   const resumo = wb.addWorksheet('Resumo', { views: [{ showGridLines: false }] });
   tituloDaFolha(resumo, `Resumo · ${nomeMes}`, subtitulo, 6);
-  const conferidos = validos.filter(k => lista.every(f => ler(k, f.frota) || equipeDesativada(estados, f.frota, k))).length;
+  const conferidos = validos.filter(k => feriados.has(k) || lista.every(f => ler(k, f.frota) || equipeDesativada(estados, f.frota, k))).length;
   const comMulta = new Set<number>();
   let multaveis = 0, contestaveis = 0;
   for (const f of lista) for (const k of chaves) {
@@ -311,27 +314,28 @@ export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, le
 }
 
 export interface DadosDia {
-  dia: string; frotas: Frota[]; valor: number; ler: Ler; estados: EstadosEquipe;
+  dia: string; frotas: Frota[]; valor: number; ler: Ler; estados: EstadosEquipe; feriados: Feriados;
   sup: string;
   /** 'T' todas as situações, 'F' falta conferir, 'M' com motivo. */
   ver: string;
 }
 
-export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados, sup, ver }: DadosDia): Promise<void> {
+export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados, feriados, sup, ver }: DadosDia): Promise<void> {
   const noSup = frotas.filter(f => sup === 'T' || f.supervisor === sup);
   const ordemSup = (s: string) => { const i = (SUPERVISORES as readonly string[]).indexOf(s); return i < 0 ? 99 : i; };
   const ordenar = (a: Frota, b: Frota) => ordemSup(a.supervisor) - ordemSup(b.supervisor) || a.ordem - b.ordem;
+  const feriado = feriados.has(dia);
   const off = (f: Frota) => equipeDesativada(estados, f.frota, dia);
   const lista = noSup.filter(f => {
     const l = ler(dia, f.frota);
-    return ver === 'F' ? !l && !off(f) : ver === 'M' ? l?.situacao === 'OCORRENCIA' && !l.automatica : true;
+    return ver === 'F' ? !l && !off(f) && !feriado : ver === 'M' ? l?.situacao === 'OCORRENCIA' && !l.automatica : true;
   }).sort(ordenar);
 
   const cadastraram = noSup.filter(f => ler(dia, f.frota)?.situacao === 'CADASTROU').length;
   const multaveis = noSup.filter(f => ehMultavel(ler(dia, f.frota)?.causa)).length;
   const contestaveis = noSup.filter(f => ler(dia, f.frota)?.situacao === 'OCORRENCIA' && !ehMultavel(ler(dia, f.frota)?.causa)).length;
   const desativadas = noSup.filter(off).length;
-  const faltam = noSup.length - desativadas - cadastraram - multaveis - contestaveis;
+  const faltam = feriado ? 0 : noSup.length - desativadas - cadastraram - multaveis - contestaveis;
 
   const textoDia = dataDe(dia).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
   const filtros = `Supervisor: ${sup === 'T' ? 'todos' : sup} · Situação: ${ver === 'F' ? 'falta conferir' : ver === 'M' ? 'com motivo' : 'todas'}`;
@@ -341,7 +345,7 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
   tituloDaFolha(ws, `Conferência da frota · ${textoDia}`, `${filtros} · Valor por ocorrência multável: ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · Gerado em ${agora()}`, 12);
 
   const resumoDia = ws.getRow(3);
-  resumoDia.getCell(1).value = `Conferidas: ${noSup.length - desativadas - faltam} de ${noSup.length - desativadas}${desativadas ? ` (${desativadas} ${desativadas === 1 ? 'equipe desativada' : 'equipes desativadas'})` : ''}   ·   Cadastraram: ${cadastraram}   ·   Multáveis: ${multaveis} (${(multaveis ? -multaveis * valor : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})   ·   Contestáveis: ${contestaveis}   ·   Faltam conferir: ${faltam}`;
+  resumoDia.getCell(1).value = feriado ? 'Feriado para todas as frotas   ·   Nada é cobrado neste dia' : `Conferidas: ${noSup.length - desativadas - faltam} de ${noSup.length - desativadas}${desativadas ? ` (${desativadas} ${desativadas === 1 ? 'equipe desativada' : 'equipes desativadas'})` : ''}   ·   Cadastraram: ${cadastraram}   ·   Multáveis: ${multaveis} (${(multaveis ? -multaveis * valor : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})   ·   Contestáveis: ${contestaveis}   ·   Faltam conferir: ${faltam}`;
   ws.mergeCells(3, 1, 3, 12);
   resumoDia.getCell(1).font = fonte(COR.titulo, { bold: true });
   resumoDia.getCell(1).fill = solido('E4EAED');
@@ -356,7 +360,7 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
     const l = ler(dia, f.frota);
     const m = ehMultavel(l?.causa);
     const desde = desativadaDesde(estados, f.frota, dia);
-    const situacao = desde ? `Desativada desde ${dataBR(desde)}` : !l ? 'Falta conferir' : l.situacao === 'CADASTROU' ? 'Cadastrou' : 'Ocorrência';
+    const situacao = desde ? `Desativada desde ${dataBR(desde)}` : feriado ? 'Feriado' : !l ? 'Falta conferir' : l.situacao === 'CADASTROU' ? 'Cadastrou' : 'Ocorrência';
     const linha = ws.addRow([f.frota, f.placa, f.supervisor, f.regiao, f.escala, f.horario, f.local, situacao, l?.causa ?? '', l?.situacao === 'OCORRENCIA' ? tipoDe(l.causa) : '', m ? -valor : l?.situacao === 'OCORRENCIA' ? 0 : null, l?.observacao ?? '']);
     linha.eachCell({ includeEmpty: true }, (c, col) => {
       c.font = fonte(COR.texto, col === 1 ? { bold: true } : {}); c.border = bordas;
@@ -364,8 +368,9 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
       if (idx % 2) c.fill = solido(COR.zebra);
     });
     linha.getCell(11).numFmt = MOEDA;
-    const cor = desde ? COR.desativada : !l ? COR.falta : l.situacao === 'CADASTROU' ? COR.ok : m ? COR.multa : COR.contesta;
-    pintar(linha.getCell(8), !l && !desde ? 'FFF4D6' : cor.fundo, !l && !desde ? '7A4600' : cor.fonte, { bold: true });
+    const cinza = !!desde || feriado;
+    const cor = desde ? COR.desativada : feriado ? COR.feriado : !l ? COR.falta : l.situacao === 'CADASTROU' ? COR.ok : m ? COR.multa : COR.contesta;
+    pintar(linha.getCell(8), !l && !cinza ? 'FFF4D6' : cor.fundo, !l && !cinza ? '7A4600' : cor.fonte, { bold: true });
     if (l?.situacao === 'OCORRENCIA') pintar(linha.getCell(9), cor.fundo, cor.fonte, { bold: true });
   });
   if (!lista.length) { ws.addRow(['Nenhuma equipe nesta seleção.']); ws.getCell(6, 1).font = fonte('5C6B72', { italic: true }); }

@@ -67,6 +67,9 @@ export function comEstadoEquipe(estados: EstadosEquipe, frota: number, dia: stri
   return { ...estados, [frota]: lista };
 }
 
+/** Dias de feriado (AAAA-MM-DD): vale para todas as frotas, não desconta nada e apaga as marcações do dia. */
+export type Feriados = ReadonlySet<string>;
+
 export const chaveDia = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const dataDe = (chave: string) => { const [a, m, d] = chave.split('-').map(Number); return new Date(a, m - 1, d); };
 export const chaveMes = (ano: number, mes: number) => `${ano}-${String(mes + 1).padStart(2, '0')}`;

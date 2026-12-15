@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Power, PowerOff } from 'lucide-react';
+import { Flag, FlagOff, Power, PowerOff } from 'lucide-react';
 import {
   SUPERVISORES, brlNegativo, dataDe, desativadaDesde, ehMultavel, equipeDesativada,
-  type EstadosEquipe, type Frota, type Lancamento,
+  type EstadosEquipe, type Feriados, type Frota, type Lancamento,
 } from '@/lib/disponibilidadeRegras';
 import { FaixaResumo, ItemResumo, Pilula } from './Comuns';
 import { Motivos } from './Motivos';
@@ -18,13 +18,17 @@ export interface PropsVisao {
   estados: EstadosEquipe;
   /** Desativa (`ativa` falso) ou reativa a equipe a partir do dia. */
   alterarEquipe: (frota: number, dia: string, ativa: boolean) => void;
+  /** Dias de feriado: valem para todas as frotas, não descontam nada e não aceitam marcação. */
+  feriados: Feriados;
+  /** Marca ou desmarca o feriado do dia para todas as frotas (marcar apaga as marcações do dia). */
+  alterarFeriado: (dia: string, feriado: boolean) => void;
   sup: string;
   setSup: (s: string) => void;
 }
 
 const regiaoDe = (frotas: Frota[], s: string) => frotas.find(f => f.supervisor === s)?.regiao ?? '';
 
-export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, alterarEquipe, sup, setSup, ver, setVer }: PropsVisao & { dia: string; ver: string; setVer: (v: string) => void }) {
+export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, alterarEquipe, feriados, alterarFeriado, sup, setSup, ver, setVer }: PropsVisao & { dia: string; ver: string; setVer: (v: string) => void }) {
   const [aberto, setAberto] = useState<number | null>(null);
   const visiveis = frotas.filter(f => sup === 'T' || f.supervisor === sup);
   const linhas = frotas.map(f => ler(dia, f.frota));
@@ -34,14 +38,21 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
   // A folga automática de fim de semana conta como conferida, mas não aparece em Contestáveis.
   const automaticas = linhas.filter(l => l?.automatica).length;
   const feitas = cadastraram + multaveis + contestaveis;
+  const feriado = feriados.has(dia);
   const off = (f: Frota) => equipeDesativada(estados, f.frota, dia);
   const ativas = frotas.filter(f => !off(f)).length;
-  // Equipe desativada não precisa de conferência.
-  const faltam = visiveis.filter(f => !ler(dia, f.frota) && !off(f));
+  // Equipe desativada e feriado não precisam de conferência.
+  const faltam = feriado ? [] : visiveis.filter(f => !ler(dia, f.frota) && !off(f));
+  const marcarFeriado = () => {
+    const marcas = linhas.filter(Boolean).length;
+    const quando = dataDe(dia).toLocaleDateString('pt-BR');
+    if (marcas && !window.confirm(`Marcar ${quando} como feriado para todas as frotas? As ${marcas} ${marcas === 1 ? 'marcação' : 'marcações'} deste dia serão apagadas.`)) return;
+    setAberto(null); alterarFeriado(dia, true);
+  };
 
   const passa = (f: Frota) => {
     const l = ler(dia, f.frota);
-    return ver === 'F' ? !l && !off(f) : ver === 'M' ? l?.situacao === 'OCORRENCIA' && !l.automatica : true;
+    return ver === 'F' ? !l && !off(f) && !feriado : ver === 'M' ? l?.situacao === 'OCORRENCIA' && !l.automatica : true;
   };
   const cadastrou = (frota: number) => { setAberto(null); gravar([{ dia, frota, situacao: 'CADASTROU', causa: null, observacao: null }]); };
 
@@ -50,7 +61,7 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
   return (
     <>
       <FaixaResumo>
-        <ItemResumo largo rotulo="Conferidas" valor={`${feitas} de ${ativas}`} barra={ativas ? feitas / ativas : 0} nota={ativas < frotas.length ? `${frotas.length - ativas} ${frotas.length - ativas === 1 ? 'equipe desativada' : 'equipes desativadas'}` : undefined} />
+        <ItemResumo largo rotulo="Conferidas" valor={feriado ? 'Feriado' : `${feitas} de ${ativas}`} barra={feriado ? 1 : ativas ? feitas / ativas : 0} nota={feriado ? 'Todas as frotas · não desconta nada' : ativas < frotas.length ? `${frotas.length - ativas} ${frotas.length - ativas === 1 ? 'equipe desativada' : 'equipes desativadas'}` : undefined} />
         <ItemResumo rotulo="Cadastraram" valor={cadastraram} nota="sem ocorrência" />
         <ItemResumo rotulo="Multáveis" valor={brlNegativo(multaveis * valor)} cor="text-erro" nota={`${multaveis} ${multaveis === 1 ? 'ocorrência' : 'ocorrências'}`} />
         <ItemResumo rotulo="Contestáveis" valor={contestaveis - automaticas} cor="text-pendente" nota={automaticas ? `R$ 0 na conta · ${automaticas} de fim de semana` : 'R$ 0 na conta'} />
@@ -63,10 +74,17 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
         <Pilula ativa={ver === 'T'} onClick={() => setVer('T')}>Todas as situações</Pilula>
         <Pilula ativa={ver === 'F'} onClick={() => setVer('F')}>Falta conferir</Pilula>
         <Pilula ativa={ver === 'M'} onClick={() => setVer('M')}>Com motivo</Pilula>
-        <Button disabled={!faltam.length} className="w-full font-bold sm:ml-auto sm:w-auto"
-          onClick={() => { setAberto(null); gravar(faltam.map(f => ({ dia, frota: f.frota, situacao: 'CADASTROU', causa: null, observacao: null }))); }}>
-          {faltam.length ? `Marcar ${faltam.length} que ${faltam.length === 1 ? 'falta' : 'faltam'} como cadastrou` : 'Nada a marcar'}
-        </Button>
+        <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
+          {feriado ? (
+            <Button variant="outline" className="w-full font-bold sm:w-auto" onClick={() => alterarFeriado(dia, false)} title="O dia volta a ficar em falta conferir para todas as frotas"><FlagOff />Remover o feriado</Button>
+          ) : (
+            <Button variant="outline" className="w-full font-bold text-aco sm:w-auto" onClick={marcarFeriado} title="Marca o dia inteiro como feriado, para todas as frotas"><Flag />Marcar como feriado</Button>
+          )}
+          <Button disabled={!faltam.length} className="w-full font-bold sm:w-auto"
+            onClick={() => { setAberto(null); gravar(faltam.map(f => ({ dia, frota: f.frota, situacao: 'CADASTROU', causa: null, observacao: null }))); }}>
+            {faltam.length ? `Marcar ${faltam.length} que ${faltam.length === 1 ? 'falta' : 'faltam'} como cadastrou` : 'Nada a marcar'}
+          </Button>
+        </div>
       </div>
 
       {!grupos.length && <div className="rounded-xl border border-dashed border-linha bg-white p-6 text-center text-aco">Nenhuma equipe nesta seleção.</div>}
@@ -78,7 +96,7 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
           <section key={s} className="mb-3.5 overflow-hidden rounded-xl border border-linha bg-white">
             <div className="flex items-center justify-between gap-3 border-b border-linha bg-[#fbfcfc] px-4 py-2.5">
               <h3 className="text-sm font-extrabold">{s} · {regiaoDe(frotas, s)}</h3>
-              <span className="text-right text-[12.5px] text-aco">{conferidas} de {exigidas} conferidas{v > 0 && <> · <b className="text-erro">{brlNegativo(v)}</b></>}</span>
+              <span className="text-right text-[12.5px] text-aco">{feriado ? 'feriado' : `${conferidas} de ${exigidas} conferidas`}{v > 0 && <> · <b className="text-erro">{brlNegativo(v)}</b></>}</span>
             </div>
             {itens.map(f => {
               const l = ler(dia, f.frota);
@@ -86,7 +104,7 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
               const multa = ehMultavel(l?.causa);
               const desde = desativadaDesde(estados, f.frota, dia);
               return (
-                <div key={f.frota} data-frota={f.frota} data-desativada={desde ? 'sim' : undefined} className={`grid grid-cols-[62px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 border-t border-[#edf2f3] px-4 py-2 first:border-t-0 lg:grid-cols-[62px_98px_62px_138px_minmax(120px,1fr)_300px] ${desde ? 'bg-[#f6f8f9]' : l ? '' : 'bg-[#fffdf6]'}`}>
+                <div key={f.frota} data-frota={f.frota} data-desativada={desde ? 'sim' : undefined} data-feriado={!desde && feriado ? 'sim' : undefined} className={`grid grid-cols-[62px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 border-t border-[#edf2f3] px-4 py-2 first:border-t-0 lg:grid-cols-[62px_98px_62px_138px_minmax(120px,1fr)_300px] ${desde || feriado ? 'bg-[#f6f8f9]' : l ? '' : 'bg-[#fffdf6]'}`}>
                   <span className="font-codigo font-semibold">{f.frota}</span>
                   <span className="font-codigo text-[12.5px] text-aco">{f.placa}</span>
                   <span className="hidden text-[13px] text-aco lg:block">{f.escala}</span>
@@ -100,6 +118,10 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
                         </span>
                         <Button variant="outline" size="sm" aria-label="Reativar equipe" onClick={() => alterarEquipe(f.frota, dia, true)}><Power />Reativar</Button>
                       </>
+                    ) : feriado ? (
+                      <span title="Feriado para todas as frotas" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-linha bg-white px-2.5 py-1.5 text-[12.5px] font-bold text-aco">
+                        <Flag className="size-3.5" aria-hidden="true" />Feriado <small className="font-semibold opacity-85">R$ 0</small>
+                      </span>
                     ) : l?.situacao === 'OCORRENCIA' && !estaAberto ? (
                       <>
                         <span title={l.automatica ? 'Preenchido automaticamente: fim de semana' : l.observacao ?? undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-[12.5px] font-bold ${multa ? 'border-[#ffc7ce] bg-[#ffc7ce]/25 text-[#9c0006]' : 'border-[#f5d76e] bg-[#ffeb9c]/40 text-[#7a4600]'}`}>

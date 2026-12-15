@@ -25,7 +25,7 @@ function banco() {
     const dia = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     for (const f of dados.frotas) if (!linhas.has(k(dia, f.frota))) linhas.set(k(dia, f.frota), { dia, frota: f.frota, situacao: 'CADASTROU', causa: null, observacao: null });
   }
-  return { linhas, k, estados: [], config: { valor_ocorrencia: 864, meta_mensal: 30000 }, escritas: [], falhar: false, fimSemanaAte: '2026-03-22' };
+  return { linhas, k, estados: [], feriados: [], config: { valor_ocorrencia: 864, meta_mensal: 30000 }, escritas: [], falhar: false, fimSemanaAte: '2026-03-22' };
 }
 
 async function novoContexto(browser, db, largura, altura, papel, modulos) {
@@ -58,7 +58,7 @@ async function novoContexto(browser, db, largura, altura, papel, modulos) {
           for (let d = new Date(2026, 2, 23); ; d.setDate(d.getDate() + 1)) {
             const dia = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
             if (dia > hojeTeste) break;
-            if (dia <= db.fimSemanaAte || ![0, 6].includes(d.getDay())) continue;
+            if (dia <= db.fimSemanaAte || ![0, 6].includes(d.getDay()) || db.feriados.includes(dia)) continue;
             for (const f of dados.frotas) if (!db.linhas.has(db.k(dia, f.frota)) && !off(f.frota, dia)) {
               db.linhas.set(db.k(dia, f.frota), { dia, frota: f.frota, situacao: 'OCORRENCIA', causa: 'Folga de fim de escala', observacao: null, origem: 'AUTO' }); criadas++;
             }
@@ -79,6 +79,21 @@ async function novoContexto(browser, db, largura, altura, papel, modulos) {
           const off = (f, d) => { let r = false; for (const e of db.estados.filter((x) => x.frota === f).sort((a, b) => a.dia.localeCompare(b.dia))) { if (e.dia > d) break; r = !e.ativa; } return r; };
           let apagadas = 0;
           if (!p_ativa) for (const [chave, l] of [...db.linhas]) if (l.frota === p_frota && l.dia >= p_dia && off(l.frota, l.dia)) { db.linhas.delete(chave); apagadas++; }
+          corpo = apagadas;
+        }
+      } else if (recurso === 'neo_disp_feriados') {
+        corpo = [...db.feriados].sort().map((dia) => ({ dia }));
+      } else if (recurso === 'neo_disp_feriado_alterar') {
+        // Imita a RPC 063: marca ou desmarca o feriado do dia; ao marcar, apaga as marcações do dia de todas as frotas.
+        const { p_dia, p_feriado } = req.postDataJSON();
+        db.escritas.push({ rpc: recurso, p_dia, p_feriado });
+        if (db.falhar) { status = 500; corpo = { message: 'falha simulada', code: 'XX000' }; }
+        else {
+          let apagadas = 0;
+          if (p_feriado) {
+            db.feriados = [...new Set([...db.feriados, p_dia])];
+            for (const [chave, l] of [...db.linhas]) if (l.dia === p_dia) { db.linhas.delete(chave); apagadas++; }
+          } else db.feriados = db.feriados.filter((d) => d !== p_dia);
           corpo = apagadas;
         }
       } else if (recurso === 'neo_disp_lancamentos') {
@@ -308,6 +323,131 @@ const celula = (page, f, d) => page.locator(`.disp-cel[data-frota="${f}"][data-d
         await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Desativar equipe' }).click();
         await page.getByRole('alert').waitFor();
         assert.ok(!(await classe(4822, '2026-11-04')).includes('d'), 'desativação recusada volta atrás');
+        db.falhar = false;
+      }
+
+      // Feriado (Matheus, 15/12/2026): marcar em uma frota vale para a coluna inteira, por cima de qualquer marcação; não desconta nada.
+      {
+        const dF = '2026-11-02';
+        const classe = async (f, d) => (await celula(page, f, d).getAttribute('class')).split(/\s+/);
+        // Duas frotas já marcadas nesse dia: uma cadastrou, a outra com multa.
+        await celula(page, 4174, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Cadastrou', exact: true }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        await celula(page, 4822, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Veículo Quebrado' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        assert.equal(db.linhas.size > 0 && db.linhas.has(`${dF}|4174`) && db.linhas.has(`${dF}|4822`), true);
+
+        // A célula oferece "Feriado"; com marcações no dia, pede confirmação e avisa quantas apaga
+        await celula(page, 4052, dF).click();
+        const popF = page.locator('[data-slot="popover-content"]');
+        await popF.getByRole('button', { name: 'Feriado', exact: true }).waitFor();
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: path.join(saida, `disp-feriado-opcao-${nome}.png`) });
+        let avisoF = '';
+        page.once('dialog', (dlg) => { avisoF = dlg.message(); void dlg.dismiss(); });
+        await popF.getByRole('button', { name: 'Feriado', exact: true }).click();
+        assert.match(avisoF, /todas as frotas/);
+        assert.match(avisoF, /2 marcações/);
+        assert.deepEqual(db.feriados, [], 'cancelar não grava');
+        assert.equal(db.linhas.has(`${dF}|4174`), true, 'cancelar não apaga');
+        await popF.waitFor({ state: 'visible' });
+        page.once('dialog', (dlg) => { void dlg.accept(); });
+        await popF.getByRole('button', { name: 'Feriado', exact: true }).click();
+        await popF.waitFor({ state: 'detached' });
+
+        // A coluna inteira vira feriado, também a de quem já tinha marcação; nada fica gravado nesse dia
+        assert.deepEqual(db.feriados, [dF]);
+        assert.equal([...db.linhas.values()].filter((l) => l.dia === dF).length, 0, 'o banco apagou as marcações do dia');
+        assert.equal(await page.locator(`.disp-cel.f[data-dia="${dF}"]`).count(), 62, 'as 62 frotas ficam em feriado');
+        assert.equal(await page.locator(`.disp-cel[data-dia="${dF}"]:not(.f)`).count(), 0);
+        assert.match(await celula(page, 4174, dF).getAttribute('aria-label'), /feriado · R\$ 0/);
+        assert.equal(await celula(page, 4822, dF).textContent(), '', 'sem sigla de multa');
+        assert.match(await page.locator(`th:has([data-ir-dia="${dF}"])`).getAttribute('class'), /disp-feriado/, 'a coluna ganha destaque no cabeçalho');
+        const pf = await pintura('.disp-cel.f');
+        assert.equal(pf.imagem.startsWith('url("data:image/svg'), true, 'ícone próprio');
+        assert.equal(pf.fundo, 'rgb(227, 233, 236)', 'cinza, como a equipe desativada');
+        assert.match(await texto(page.locator('section').first()), /Dias conferidos1 de 6/, 'o feriado conta como dia conferido');
+        assert.match(await texto(page.locator('section').first()), /Frotas com multa0/);
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(150);
+        await page.screenshot({ path: path.join(saida, `disp-feriado-${nome}.png`) });
+        await semRolagem('feriado mês');
+
+        // Dia de feriado não aceita marcação: o popover só oferece remover
+        await celula(page, 4174, dF).click();
+        const popFR = page.locator('[data-slot="popover-content"]');
+        await popFR.getByRole('button', { name: 'Remover o feriado' }).waitFor();
+        assert.equal(await popFR.getByRole('button', { name: 'Cadastrou', exact: true }).count(), 0);
+        assert.equal(await popFR.getByRole('button', { name: 'Veículo Quebrado' }).count(), 0);
+        assert.equal(await popFR.getByRole('button', { name: 'Desativar equipe' }).count(), 0);
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: path.join(saida, `disp-feriado-remover-${nome}.png`) });
+        await page.keyboard.press('Escape');
+        await popFR.waitFor({ state: 'detached' });
+
+        // Equipe desativada continua desativada em dia de feriado (é a única forma de reativá-la)
+        await celula(page, 4052, '2026-11-03').click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Desativar equipe' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        assert.ok((await classe(4052, dF)).includes('f'), 'desativar a partir do dia 03 não mexe no feriado do dia 02');
+        assert.ok((await classe(4052, '2026-11-03')).includes('d'));
+        await celula(page, 4052, '2026-11-03').click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Reativar a equipe' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+
+        // Lista do dia: tudo em feriado, sem botões de marcação
+        await page.locator(`[data-ir-dia="${dF}"]`).click();
+        await page.getByRole('heading', { name: 'Conferência do dia' }).waitFor();
+        assert.equal(await page.locator('[data-feriado="sim"]').count(), 62);
+        assert.match(await texto(page.locator('section').first()), /ConferidasFeriadoTodas as frotas · não desconta nada/);
+        assert.match(await texto(page.locator('[data-frota="4174"]')), /Feriado R\$ 0/);
+        assert.equal(await page.locator('[data-frota="4174"]').getByRole('button', { name: 'Cadastrou', exact: true }).count(), 0);
+        await page.getByRole('button', { name: 'Nada a marcar' }).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Marcar como feriado' }).count(), 0);
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: path.join(saida, `disp-dia-feriado-${nome}.png`) });
+        await semRolagem('dia de feriado');
+
+        // Remover o feriado: o dia volta a ficar em falta conferir para todas as frotas
+        await page.getByRole('button', { name: 'Remover o feriado' }).click();
+        await page.getByRole('button', { name: /Marcar 62 que faltam/ }).waitFor();
+        assert.deepEqual(db.feriados, []);
+        assert.equal(await page.locator('[data-feriado="sim"]').count(), 0);
+        assert.match(await texto(page.locator('section').first()), /Conferidas0 de 62/);
+
+        // Marcar o dia inteiro pela lista (sem marcações, não pergunta nada)
+        await page.getByRole('button', { name: 'Marcar como feriado' }).click();
+        await page.getByRole('button', { name: 'Remover o feriado' }).waitFor();
+        assert.deepEqual(db.feriados, [dF]);
+
+        // Mini calendário: o feriado tem o próprio ponto
+        await page.getByTestId('dia-atual').click();
+        const calF = page.locator('[data-slot="popover-content"]');
+        await calF.getByRole('grid').waitFor();
+        await page.waitForTimeout(150);
+        const pontos = await calF.locator('.disp-dia-ponto').evaluateAll((els) => els.map((e) => getComputedStyle(e).getPropertyValue('--ponto').trim()));
+        assert.equal(pontos.filter((p) => p === '#8794a0').length, 1, 'o feriado tem o próprio ponto cinza');
+        await page.keyboard.press('Escape');
+        await calF.waitFor({ state: 'detached' });
+
+        // Voltar ao mês e remover pela grade
+        await page.getByRole('radio', { name: 'Mês inteiro' }).click();
+        await page.getByRole('heading', { name: 'Conferência do mês' }).waitFor();
+        await celula(page, 4052, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Remover o feriado' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        assert.deepEqual(db.feriados, []);
+        assert.equal(await page.locator(`.disp-cel.p[data-dia="${dF}"]`).count(), 62, 'sem o feriado, o dia fica em falta conferir');
+
+        // Falha no banco: volta como estava e avisa
+        db.falhar = true;
+        await celula(page, 4052, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Feriado', exact: true }).click();
+        await page.getByRole('alert').waitFor();
+        assert.equal(await page.locator(`.disp-cel.f[data-dia="${dF}"]`).count(), 0, 'feriado recusado volta atrás');
+        assert.deepEqual(db.feriados, []);
         db.falhar = false;
       }
 

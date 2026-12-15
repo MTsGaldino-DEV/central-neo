@@ -7,10 +7,10 @@ import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { AvisoErro } from '@/components/faturamento/AvisoErro';
-import { definirEquipeAtiva, lerConfig, lerEstados, lerFrotas, lerMes, limpar, marcar, preencherFimDeSemana } from '@/lib/disponibilidade';
+import { definirEquipeAtiva, definirFeriado, lerConfig, lerEstados, lerFeriados, lerFrotas, lerMes, limpar, marcar, preencherFimDeSemana } from '@/lib/disponibilidade';
 import {
   INICIO_CONTROLE, NOMES_MES, agruparEstados, chaveDia, chaveMes, comEstadoEquipe, dataDe, diasDoMes, ehMultavel, equipeDesativada, somarDias,
-  type ConfigDisp, type EstadosEquipe, type Frota, type Lancamento,
+  type ConfigDisp, type EstadosEquipe, type Feriados, type Frota, type Lancamento,
 } from '@/lib/disponibilidadeRegras';
 import { traduzirErro, type ErroAmigavel } from '@/lib/erros';
 import { GradeMes } from './GradeMes';
@@ -50,6 +50,7 @@ export default function ConferenciaDisp() {
   const [frotas, setFrotas] = useState<Frota[] | null>(null);
   const [config, setConfig] = useState<ConfigDisp | null>(null);
   const [estados, setEstados] = useState<EstadosEquipe | null>(null);
+  const [feriados, setFeriados] = useState<Feriados | null>(null);
   const [porMes, setPorMes] = useState<Record<string, MapaMes>>({});
   const [falha, setFalha] = useState<ErroAmigavel | null>(null);
   const [tentativa, setTentativa] = useState(0);
@@ -59,8 +60,8 @@ export default function ConferenciaDisp() {
 
   useEffect(() => {
     let vivo = true;
-    Promise.all([lerFrotas(), lerConfig(), lerEstados()])
-      .then(([f, c, e]) => { if (vivo) { setFrotas(f); setConfig(c); setEstados(agruparEstados(e)); } })
+    Promise.all([lerFrotas(), lerConfig(), lerEstados(), lerFeriados()])
+      .then(([f, c, e, fe]) => { if (vivo) { setFrotas(f); setConfig(c); setEstados(agruparEstados(e)); setFeriados(new Set(fe)); } })
       .catch(e => { if (vivo) setFalha(traduzirErro(e, ONDE)); });
     return () => { vivo = false; };
   }, [tentativa]);
@@ -135,17 +136,41 @@ export default function ConferenciaDisp() {
     }
   }, [estados, porMes]);
 
-  const pronto = !!frotas && !!config && !!estados && !!porMes[mesDados];
+  /**
+   * Marca ou desmarca o feriado do dia para todas as frotas. Mostra na hora; se o banco recusar, volta como estava e avisa.
+   * Ao marcar, as marcações do dia somem de todas as frotas (o banco também as apaga): feriado vale por cima de tudo.
+   */
+  const alterarFeriado = useCallback(async (d: string, feriado: boolean) => {
+    if (!feriados) return;
+    setFalha(null);
+    const k = d.slice(0, 7);
+    const doDia = feriado ? Object.entries(porMes[k] ?? {}).filter(([, l]) => l.dia === d) : [];
+    const com = (b: boolean) => { const n = new Set(feriados); if (b) n.add(d); else n.delete(d); return n; };
+    setFeriados(com(feriado));
+    if (doDia.length) setPorMes(atual => {
+      const m = { ...(atual[k] ?? {}) };
+      for (const [chave] of doDia) delete m[chave];
+      return { ...atual, [k]: m };
+    });
+    try { await definirFeriado(d, feriado); }
+    catch (e) {
+      setFeriados(feriados);
+      if (doDia.length) setPorMes(atual => ({ ...atual, [k]: { ...(atual[k] ?? {}), ...Object.fromEntries(doDia) } }));
+      setFalha(traduzirErro(e, ONDE));
+    }
+  }, [feriados, porMes]);
+
+  const pronto = !!frotas && !!config && !!estados && !!feriados && !!porMes[mesDados];
   const valor = config?.valor_ocorrencia ?? 0;
 
   /** Baixa a visão em tela (mês ou dia) com os filtros ativos. exceljs só é carregado aqui. */
   const baixarExcel = async () => {
-    if (!frotas || !estados || exportando) return;
+    if (!frotas || !estados || !feriados || exportando) return;
     setExportando(true);
     try {
       const { exportarConferenciaMes, exportarConferenciaDia } = await import('@/lib/disponibilidadeExcel');
-      if (visao === 'mes') await exportarConferenciaMes({ ano, mes, hoje, frotas, valor, ler, estados, sup, ver: verMes });
-      else await exportarConferenciaDia({ dia, frotas, valor, ler, estados, sup, ver: verDia });
+      if (visao === 'mes') await exportarConferenciaMes({ ano, mes, hoje, frotas, valor, ler, estados, feriados, sup, ver: verMes });
+      else await exportarConferenciaDia({ dia, frotas, valor, ler, estados, feriados, sup, ver: verDia });
     } catch (e) { setFalha(traduzirErro(e, ONDE)); }
     finally { setExportando(false); }
   };
@@ -157,10 +182,11 @@ export default function ConferenciaDisp() {
 
   // Pontos do mini calendário: conferido, com multa ou em andamento.
   const situacaoDias = useMemo(() => {
-    const r = { conferido: [] as Date[], multa: [] as Date[], andamento: [] as Date[] };
-    if (!frotas || !estados) return r;
+    const r = { conferido: [] as Date[], multa: [] as Date[], andamento: [] as Date[], feriado: [] as Date[] };
+    if (!frotas || !estados || !feriados) return r;
     for (const d of diasDoMes(calMes.getFullYear(), calMes.getMonth())) {
       const k = chaveDia(d);
+      if (feriados.has(k)) { r.feriado.push(d); continue; }
       // Equipe desativada no dia não precisa de conferência.
       const exigidas = frotas.filter(f => !equipeDesativada(estados, f.frota, k));
       const linhas = exigidas.map(f => ler(k, f.frota)).filter(Boolean);
@@ -170,7 +196,7 @@ export default function ConferenciaDisp() {
       else r.conferido.push(d);
     }
     return r;
-  }, [calMes, frotas, estados, ler]);
+  }, [calMes, frotas, estados, feriados, ler]);
 
   const textoDia = dataDe(dia).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
   const distancia = Math.round((dataDe(hoje).getTime() - dataDe(dia).getTime()) / 864e5);
@@ -231,11 +257,13 @@ export default function ConferenciaDisp() {
                       conferido: 'disp-dia-ponto [--ponto:var(--color-concluido-marca)]',
                       multa: 'disp-dia-ponto [--ponto:var(--color-erro-marca)]',
                       andamento: 'disp-dia-ponto [--ponto:var(--color-pendente-marca)]',
+                      feriado: 'disp-dia-ponto [--ponto:#8794a0]',
                     }} />
                   <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-linha px-2 pb-1 pt-2 text-[11.5px] text-aco">
                     <span className="inline-flex items-center gap-1.5"><i className="size-[7px] rounded-full bg-concluido-marca" />Conferido</span>
                     <span className="inline-flex items-center gap-1.5"><i className="size-[7px] rounded-full bg-erro-marca" />Com multa</span>
                     <span className="inline-flex items-center gap-1.5"><i className="size-[7px] rounded-full bg-pendente-marca" />Em andamento</span>
+                    <span className="inline-flex items-center gap-1.5"><i className="size-[7px] rounded-full bg-[#8794a0]" />Feriado</span>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -249,13 +277,13 @@ export default function ConferenciaDisp() {
 
       {!pronto && !falha && <div className="flex justify-center p-16 text-aco" role="status"><Loader2 size={18} className="animate-spin motion-reduce:animate-none" /><span className="sr-only">Carregando a conferência</span></div>}
 
-      {pronto && frotas && estados && (visao === 'mes' ? (
+      {pronto && frotas && estados && feriados && (visao === 'mes' ? (
         <GradeMes ano={ano} mes={mes} hoje={hoje} frotas={frotas} valor={valor} ler={ler} gravar={gravar} desmarcar={desmarcar}
-          estados={estados} alterarEquipe={alterarEquipe} sup={sup} setSup={s => alterar({ sup: s === 'T' ? null : s })} ver={verMes} setVer={v => alterar({ frotas: v === 'T' ? null : v })}
+          estados={estados} alterarEquipe={alterarEquipe} feriados={feriados} alterarFeriado={alterarFeriado} sup={sup} setSup={s => alterar({ sup: s === 'T' ? null : s })} ver={verMes} setVer={v => alterar({ frotas: v === 'T' ? null : v })}
           abrirDia={d => alterar({ visao: 'dia', dia: d })} />
       ) : (
         <ListaDia dia={dia} frotas={frotas} valor={valor} ler={ler} gravar={gravar} desmarcar={desmarcar}
-          estados={estados} alterarEquipe={alterarEquipe} sup={sup} setSup={s => alterar({ sup: s === 'T' ? null : s })} ver={verDia} setVer={v => alterar({ ver: v === 'T' ? null : v })} />
+          estados={estados} alterarEquipe={alterarEquipe} feriados={feriados} alterarFeriado={alterarFeriado} sup={sup} setSup={s => alterar({ sup: s === 'T' ? null : s })} ver={verDia} setVer={v => alterar({ ver: v === 'T' ? null : v })} />
       ))}
     </div>
   );

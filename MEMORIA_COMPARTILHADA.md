@@ -63,6 +63,30 @@ histórico completo das conversas. Ambos devem lê-lo e atualizá-lo.
   `faturamento-conferencia-testar` usa `sql.begin` sem desfazer. Nunca injetar migration em `sql.begin` por preload
   ou atalho. Migration nova só entra no teste dentro de transação com `throw` no fim. Conferir antes de rodar.
 
+## Disponibilidade: marcação "Feriado" — 15/12/2026 (Claude)
+
+**Estado: código pronto, SEM commit; migration 063 escrita e testada em transação desfeita, NÃO aplicada.** Matheus aplica com
+`node .tmp-faturamento/aplicar-063.cjs` (aplica só a 063 e registra; `--testar` roda e desfaz). O front funciona antes da 063
+(a leitura dos feriados é ignorada se a tabela não existir), mas marcar feriado só funciona depois dela: **aplicar antes de publicar**.
+
+- **Pedido do Matheus:** nova marcação que não desconta nada e fica cinza como a equipe desativada. Se a coluna (dia) da Conferência for marcada
+  como feriado em alguma linha (frota), todas as frotas daquele dia ficam como feriado, inclusive as que trabalham em feriado.
+- **Modelo (063):** tabela `neo_disp_feriados (dia)`, um dia = feriado para todas as frotas; RPC `neo_disp_feriado_alterar(dia, feriado)`. Vale por
+  derivação, sem linhas em `neo_disp_lancamentos` (como a equipe desativada); `neo_disp_mes`/`neo_disp_ano` não mudaram.
+- **Decisões do Claude, a confirmar pelo uso:** marcar apaga as marcações do dia de todas as frotas ("por cima", como ele pediu); a tela pergunta
+  quando há marcação (diz quantas). Dia de feriado não aceita marcação (RLS dos lançamentos + botões escondidos): para marcar, remove-se o feriado,
+  e o dia volta a "falta conferir" (o que foi apagado não volta). Equipe desativada continua mostrando "desativada" no dia (é a forma de reativar).
+  Conta como dia conferido (grade, lista, mini calendário com ponto cinza), R$ 0, fora de Contestáveis e do Painel. Só até hoje (como desativar).
+  Quem tem o módulo `disponibilidade` marca e remove. O preenchimento de fim de semana (060) pula feriado; removido o feriado de um sábado/domingo,
+  o dia fica em falta conferir (não é preenchido de novo).
+- **Onde:** botão "Feriado" ao lado de "Cadastrou" no popover da célula; "Marcar como feriado"/"Remover o feriado" na lista do dia; legenda;
+  coluna do dia com destaque no cabeçalho; Excel com "FER" (mês e dia). Código: `disponibilidade.ts` (`lerFeriados`, `definirFeriado`),
+  `Conferencia.tsx` (`alterarFeriado`, com desfazer local), `GradeMes.tsx`, `ListaDia.tsx`, `disponibilidadeExcel.ts`, `disponibilidade.css` (`.disp-cel.f`).
+- **Verificado:** `aplicar-063.cjs --testar` sobre o banco real em transação desfeita (apaga as marcações de todas as frotas, sem módulo/dia futuro recusados,
+  RLS recusa marcação em feriado, mês e painel sem o dia, fim de semana em feriado não é preenchido, remover libera, lançamentos 15.901 iguais antes e depois);
+  `disponibilidade-ui-testar` (1440, 1920 e 390 px, Supabase simulado; confirmação, coluna inteira, lista do dia, calendário, falha com desfazer; capturas
+  `disp-feriado*` conferidas) e `disponibilidade-cruz-testar`; typecheck e build. **Não verificado:** login real e banco real pela tela; abrir o Excel com "FER".
+
 ## Fila de fechamento: NSMP / NSPR / NSMC repetidas — 25/11/2026 (Claude)
 
 - **Decisão do Matheus:** cada serviço é único (já bloqueado pela chave de `neo_nsis`, nada mudou) e cada
