@@ -375,17 +375,44 @@ const celula = (page, f, d) => page.locator(`.disp-cel[data-frota="${f}"][data-d
         await page.screenshot({ path: path.join(saida, `disp-feriado-${nome}.png`) });
         await semRolagem('feriado mês');
 
-        // Dia de feriado não aceita marcação: o popover só oferece remover
+        // Em dia de feriado o popover oferece remover o feriado e também marcar a equipe que trabalhou
         await celula(page, 4174, dF).click();
         const popFR = page.locator('[data-slot="popover-content"]');
         await popFR.getByRole('button', { name: 'Remover o feriado' }).waitFor();
-        assert.equal(await popFR.getByRole('button', { name: 'Cadastrou', exact: true }).count(), 0);
-        assert.equal(await popFR.getByRole('button', { name: 'Veículo Quebrado' }).count(), 0);
-        assert.equal(await popFR.getByRole('button', { name: 'Desativar equipe' }).count(), 0);
+        assert.equal(await popFR.getByRole('button', { name: 'Feriado', exact: true }).count(), 0, 'já é feriado: não oferece marcar de novo');
+        await popFR.getByRole('button', { name: 'Cadastrou', exact: true }).waitFor();
+        await popFR.getByRole('button', { name: 'Veículo Quebrado' }).waitFor();
+        assert.match(await texto(popFR), /Se esta equipe trabalhou/);
         await page.waitForTimeout(100);
         await page.screenshot({ path: path.join(saida, `disp-feriado-remover-${nome}.png`) });
-        await page.keyboard.press('Escape');
+
+        // Equipe que trabalha em feriado: marcada por cima, aparece com a marcação; as outras seguem em feriado
+        await popFR.getByRole('button', { name: 'Cadastrou', exact: true }).click();
         await popFR.waitFor({ state: 'detached' });
+        await celula(page, 4822, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Veículo Quebrado' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        assert.equal(db.linhas.get(`${dF}|4174`)?.situacao, 'CADASTROU', 'gravou por cima do feriado');
+        assert.equal(db.linhas.get(`${dF}|4822`)?.causa, 'Veículo Quebrado');
+        assert.ok((await classe(4174, dF)).includes('ok'), 'cadastrou no feriado');
+        assert.ok((await classe(4822, dF)).includes('m'), 'não cadastrou (quebrada) no feriado');
+        assert.equal(await celula(page, 4822, dF).textContent(), 'VQ');
+        assert.match(await celula(page, 4174, dF).getAttribute('aria-label'), /trabalhou no feriado/);
+        assert.equal(await page.locator(`.disp-cel.f[data-dia="${dF}"]`).count(), 60, 'as outras 60 seguem em feriado');
+        assert.match(await texto(page.locator('section').first()), /Frotas com multa1/, 'a quebrada no feriado desconta');
+        assert.match(await texto(page.locator('section').first()), /Dias conferidos1 de 6/, 'o dia continua conferido');
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(150);
+        await page.screenshot({ path: path.join(saida, `disp-feriado-trabalhou-${nome}.png`) });
+        // Limpar a marcação devolve a frota ao feriado
+        await celula(page, 4822, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Limpar marcação' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        await celula(page, 4174, dF).click();
+        await page.locator('[data-slot="popover-content"]').getByRole('button', { name: 'Limpar marcação' }).click();
+        await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' });
+        assert.equal(await page.locator(`.disp-cel.f[data-dia="${dF}"]`).count(), 62, 'sem marcação, volta ao feriado');
+        assert.equal([...db.linhas.values()].filter((l) => l.dia === dF).length, 0);
 
         // Equipe desativada continua desativada em dia de feriado (é a única forma de reativá-la)
         await celula(page, 4052, '2026-11-03').click();
@@ -402,13 +429,38 @@ const celula = (page, f, d) => page.locator(`.disp-cel[data-frota="${f}"][data-d
         await page.getByRole('heading', { name: 'Conferência do dia' }).waitFor();
         assert.equal(await page.locator('[data-feriado="sim"]').count(), 62);
         assert.match(await texto(page.locator('section').first()), /ConferidasFeriadoTodas as frotas · não desconta nada/);
-        assert.match(await texto(page.locator('[data-frota="4174"]')), /Feriado R\$ 0/);
-        assert.equal(await page.locator('[data-frota="4174"]').getByRole('button', { name: 'Cadastrou', exact: true }).count(), 0);
+        assert.match(await texto(page.locator('[data-frota="4174"]')), /FeriadoCadastrouNão cadastrou/);
+        assert.equal(await page.locator('[data-frota="4174"]').getByRole('button', { name: 'Cadastrou', exact: true }).count(), 1, 'a frota em feriado pode ser marcada se trabalhou');
         await page.getByRole('button', { name: 'Nada a marcar' }).waitFor();
         assert.equal(await page.getByRole('button', { name: 'Marcar como feriado' }).count(), 0);
         await page.waitForTimeout(100);
         await page.screenshot({ path: path.join(saida, `disp-dia-feriado-${nome}.png`) });
         await semRolagem('dia de feriado');
+
+        // Na lista, a equipe que trabalhou é marcada por cima do feriado
+        const l4174 = page.locator('[data-frota="4174"]');
+        await l4174.getByRole('button', { name: 'Cadastrou', exact: true }).click();
+        await page.locator('[data-frota="4174"][data-trabalhou="sim"]').waitFor();
+        const l4822 = page.locator('[data-frota="4822"]');
+        await l4822.getByRole('button', { name: 'Não cadastrou' }).click();
+        await page.getByRole('button', { name: 'Veículo Quebrado' }).click();
+        await page.locator('[data-frota="4822"][data-trabalhou="sim"]').waitFor();
+        assert.equal(db.linhas.get(`${dF}|4174`)?.situacao, 'CADASTROU');
+        assert.equal(db.linhas.get(`${dF}|4822`)?.causa, 'Veículo Quebrado');
+        assert.equal(await page.locator('[data-feriado="sim"]').count(), 60);
+        assert.match(await texto(page.locator('section').first()), /ConferidasFeriado2 equipes trabalharam · as outras não descontam nada/);
+        assert.match(await texto(l4822), /Veículo Quebrado/);
+        assert.equal(await page.getByRole('button', { name: 'Nada a marcar' }).count(), 1, 'quem não trabalhou não precisa de marcação');
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: path.join(saida, `disp-dia-feriado-trabalhou-${nome}.png`) });
+        await semRolagem('dia de feriado com equipes que trabalharam');
+        // Desfaz: Limpar marcação nas duas devolve ao feriado
+        await l4822.getByRole('button', { name: 'Trocar' }).click();
+        await page.getByRole('button', { name: 'Limpar marcação' }).click();
+        await l4174.getByRole('button', { name: 'Não cadastrou' }).click();
+        await page.getByRole('button', { name: 'Limpar marcação' }).click();
+        await page.waitForFunction(() => document.querySelectorAll('[data-feriado="sim"]').length === 62);
+        assert.equal([...db.linhas.values()].filter((l) => l.dia === dF).length, 0);
 
         // Remover o feriado: o dia volta a ficar em falta conferir para todas as frotas
         await page.getByRole('button', { name: 'Remover o feriado' }).click();
@@ -626,4 +678,4 @@ const celula = (page, f, d) => page.locator(`.disp-cel[data-frota="${f}"][data-d
   } finally {
     await browser.close();
   }
-})().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
+})().catch((e) => { console.error('FALHOU:', e.stack); process.exit(1); });

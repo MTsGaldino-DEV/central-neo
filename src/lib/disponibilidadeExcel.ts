@@ -87,7 +87,7 @@ function legenda(ws: Worksheet, primeiraLinha: number) {
     ['✓', 'Cadastrou', COR.ok],
     ['?', 'Falta conferir', COR.falta],
     ['DES', 'Equipe desativada (não entra na conta)', COR.desativada],
-    ['FER', 'Feriado (vale para todas as frotas, não desconta nada)', COR.feriado],
+    ['FER', 'Feriado (vale para todas as frotas, não desconta nada; quem trabalhou aparece com a marcação)', COR.feriado],
   ];
   const t = ws.getCell(primeiraLinha, 1);
   t.value = 'Legenda'; t.font = fonte(COR.titulo, { bold: true });
@@ -165,7 +165,7 @@ export async function exportarConferenciaMes({ ano, mes, hoje, frotas, valor, le
       // Dia fora do período fica cinza, sem marca; a equipe desativada ganha o "DES" sozinha quando o dia for liberado.
       if (fora(k)) { c.fill = solido(COR.cinza); return; }
       if (equipeDesativada(estados, f.frota, k)) { c.value = 'DES'; pintar(c, COR.desativada.fundo, COR.desativada.fonte, { bold: true, size: 9 }); return; }
-      if (feriados.has(k)) { c.value = 'FER'; pintar(c, COR.feriado.fundo, COR.feriado.fonte, { bold: true, size: 9 }); return; }
+      if (!l && feriados.has(k)) { c.value = 'FER'; pintar(c, COR.feriado.fundo, COR.feriado.fonte, { bold: true, size: 9 }); return; }
       if (!l) { c.value = '?'; pintar(c, COR.falta.fundo, COR.falta.fonte); return; }
       if (l.situacao === 'CADASTROU') { c.value = '✓'; pintar(c, COR.ok.fundo, COR.ok.fonte, { bold: true }); return; }
       const m = ehMultavel(l.causa);
@@ -345,7 +345,7 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
   tituloDaFolha(ws, `Conferência da frota · ${textoDia}`, `${filtros} · Valor por ocorrência multável: ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · Gerado em ${agora()}`, 12);
 
   const resumoDia = ws.getRow(3);
-  resumoDia.getCell(1).value = feriado ? 'Feriado para todas as frotas   ·   Nada é cobrado neste dia' : `Conferidas: ${noSup.length - desativadas - faltam} de ${noSup.length - desativadas}${desativadas ? ` (${desativadas} ${desativadas === 1 ? 'equipe desativada' : 'equipes desativadas'})` : ''}   ·   Cadastraram: ${cadastraram}   ·   Multáveis: ${multaveis} (${(multaveis ? -multaveis * valor : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})   ·   Contestáveis: ${contestaveis}   ·   Faltam conferir: ${faltam}`;
+  resumoDia.getCell(1).value = feriado ? `Feriado para todas as frotas   ·   Trabalharam: ${cadastraram + multaveis + contestaveis}   ·   Cadastraram: ${cadastraram}   ·   Multáveis: ${multaveis} (${(multaveis ? -multaveis * valor : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})   ·   Contestáveis: ${contestaveis}` : `Conferidas: ${noSup.length - desativadas - faltam} de ${noSup.length - desativadas}${desativadas ? ` (${desativadas} ${desativadas === 1 ? 'equipe desativada' : 'equipes desativadas'})` : ''}   ·   Cadastraram: ${cadastraram}   ·   Multáveis: ${multaveis} (${(multaveis ? -multaveis * valor : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})   ·   Contestáveis: ${contestaveis}   ·   Faltam conferir: ${faltam}`;
   ws.mergeCells(3, 1, 3, 12);
   resumoDia.getCell(1).font = fonte(COR.titulo, { bold: true });
   resumoDia.getCell(1).fill = solido('E4EAED');
@@ -360,7 +360,7 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
     const l = ler(dia, f.frota);
     const m = ehMultavel(l?.causa);
     const desde = desativadaDesde(estados, f.frota, dia);
-    const situacao = desde ? `Desativada desde ${dataBR(desde)}` : feriado ? 'Feriado' : !l ? 'Falta conferir' : l.situacao === 'CADASTROU' ? 'Cadastrou' : 'Ocorrência';
+    const situacao = desde ? `Desativada desde ${dataBR(desde)}` : feriado && !l ? 'Feriado' : !l ? 'Falta conferir' : l.situacao === 'CADASTROU' ? 'Cadastrou' : 'Ocorrência';
     const linha = ws.addRow([f.frota, f.placa, f.supervisor, f.regiao, f.escala, f.horario, f.local, situacao, l?.causa ?? '', l?.situacao === 'OCORRENCIA' ? tipoDe(l.causa) : '', m ? -valor : l?.situacao === 'OCORRENCIA' ? 0 : null, l?.observacao ?? '']);
     linha.eachCell({ includeEmpty: true }, (c, col) => {
       c.font = fonte(COR.texto, col === 1 ? { bold: true } : {}); c.border = bordas;
@@ -368,8 +368,8 @@ export async function exportarConferenciaDia({ dia, frotas, valor, ler, estados,
       if (idx % 2) c.fill = solido(COR.zebra);
     });
     linha.getCell(11).numFmt = MOEDA;
-    const cinza = !!desde || feriado;
-    const cor = desde ? COR.desativada : feriado ? COR.feriado : !l ? COR.falta : l.situacao === 'CADASTROU' ? COR.ok : m ? COR.multa : COR.contesta;
+    const cinza = !!desde || (feriado && !l);
+    const cor = desde ? COR.desativada : feriado && !l ? COR.feriado : !l ? COR.falta : l.situacao === 'CADASTROU' ? COR.ok : m ? COR.multa : COR.contesta;
     pintar(linha.getCell(8), !l && !cinza ? 'FFF4D6' : cor.fundo, !l && !cinza ? '7A4600' : cor.fonte, { bold: true });
     if (l?.situacao === 'OCORRENCIA') pintar(linha.getCell(9), cor.fundo, cor.fonte, { bold: true });
   });

@@ -186,7 +186,8 @@ export default function ConferenciaDisp() {
     if (!frotas || !estados || !feriados) return r;
     for (const d of diasDoMes(calMes.getFullYear(), calMes.getMonth())) {
       const k = chaveDia(d);
-      if (feriados.has(k)) { r.feriado.push(d); continue; }
+      // Feriado: cinza, a não ser que alguma equipe que trabalhou tenha multa (aí o dia mostra a multa).
+      if (feriados.has(k)) { (frotas.some(f => ehMultavel(ler(k, f.frota)?.causa)) ? r.multa : r.feriado).push(d); continue; }
       // Equipe desativada no dia não precisa de conferência.
       const exigidas = frotas.filter(f => !equipeDesativada(estados, f.frota, k));
       const linhas = exigidas.map(f => ler(k, f.frota)).filter(Boolean);

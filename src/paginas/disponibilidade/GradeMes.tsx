@@ -150,16 +150,18 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
                       // Desativada vale até alguém reativar, mas o ícone só aparece nos dias já liberados (até hoje):
                       // dia fora do período fica listrado, sem ícone, e ganha o ícone sozinho quando a agenda abrir.
                       if (!fora && equipeDesativada(estados, f.frota, k)) { cl = 'd'; dicaTxt = inicio + 'equipe desativada'; }
-                      else if (!fora && feriados.has(k)) { cl = 'f'; dicaTxt = inicio + 'feriado · R$ 0'; }
+                      // Feriado vale para a frota sem marcação; quem trabalhou no feriado e foi marcada aparece com a marcação dela.
+                      else if (!fora && !l && feriados.has(k)) { cl = 'f'; dicaTxt = inicio + 'feriado · R$ 0'; }
                       else if (!fora) {
+                        const trabalhou = feriados.has(k) ? ' · trabalhou no feriado' : '';
                         if (!l) { cl = 'p'; dicaTxt = inicio + 'falta conferir'; }
-                        else if (l.situacao === 'CADASTROU') { cl = 'ok'; dicaTxt = inicio + 'cadastrou'; }
+                        else if (l.situacao === 'CADASTROU') { cl = 'ok'; dicaTxt = inicio + 'cadastrou' + trabalhou; }
                         else {
                           const m = ehMultavel(l.causa);
                           if (m) v += valor;
                           cl = m ? 'm' : 'c';
                           sigla = SIGLAS[l.causa ?? ''] ?? '?';
-                          dicaTxt = `${inicio}${l.causa} · ${m ? brlNegativo(valor) : 'R$ 0'}${l.automatica ? ' · automático (fim de semana)' : ''}${l.observacao ? ` · ${l.observacao}` : ''}`;
+                          dicaTxt = `${inicio}${l.causa} · ${m ? brlNegativo(valor) : 'R$ 0'}${l.automatica ? ' · automático (fim de semana)' : ''}${trabalhou}${l.observacao ? ` · ${l.observacao}` : ''}`;
                         }
                       }
                       return (
@@ -206,19 +208,21 @@ export function GradeMes({ ano, mes, hoje, frotas, valor, ler, gravar, desmarcar
                   <Button variant="outline" size="sm" className="w-full font-bold" onClick={reativar}><Power />Reativar a equipe</Button>
                   <p className="mt-2 text-[11.5px] leading-snug text-aco">A partir de {dataDe(alvo.dia).toLocaleDateString('pt-BR')} o quadradinho fica sem dados e a equipe volta a contar.</p>
                 </>
-              ) : feriadoAlvo ? (
-                <>
-                  <p className="mb-3 flex items-start gap-2 text-[13px] leading-snug text-aco"><Flag className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span><b className="text-tinta">Feriado</b> para todas as frotas. O dia não desconta nada e não entra na conta.</span></p>
-                  <Button variant="outline" size="sm" className="w-full font-bold" onClick={removerFeriado}><FlagOff />Remover o feriado</Button>
-                  <p className="mt-2 text-[11.5px] leading-snug text-aco">Sem o feriado, o dia fica em "falta conferir" para todas as frotas.</p>
-                </>
               ) : (
                 <>
+                  {feriadoAlvo && (
+                    <p className="mb-3 flex items-start gap-2 rounded-lg bg-nevoa px-2.5 py-2 text-[12.5px] leading-snug text-aco"><Flag className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span><b className="text-tinta">Feriado</b> para todas as frotas, sem desconto. Se esta equipe trabalhou, marque abaixo se cadastrou ou o motivo de não ter cadastrado.</span></p>
+                  )}
                   <div className="mb-3 flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" className="border-concluido-marca bg-concluido-fundo text-concluido hover:bg-concluido-fundo hover:text-concluido"
                       onClick={() => { gravar([{ dia: alvo.dia, frota: alvo.frota, situacao: 'CADASTROU', causa: null, observacao: null }]); setAlvo(null); }}>Cadastrou</Button>
-                    <Button variant="outline" size="sm" className="font-bold text-aco" onClick={marcarFeriado}
-                      title="Marca o dia inteiro como feriado, para todas as frotas"><Flag />Feriado</Button>
+                    {feriadoAlvo ? (
+                      <Button variant="outline" size="sm" className="font-bold text-aco" onClick={removerFeriado}
+                        title="O dia deixa de ser feriado para todas as frotas; as marcações de quem trabalhou ficam"><FlagOff />Remover o feriado</Button>
+                    ) : (
+                      <Button variant="outline" size="sm" className="font-bold text-aco" onClick={marcarFeriado}
+                        title="Marca o dia inteiro como feriado, para todas as frotas"><Flag />Feriado</Button>
+                    )}
                   </div>
                   <Motivos valor={valor} causa={lancAlvo?.causa} observacao={lancAlvo?.observacao}
                     onEscolher={(causa, observacao) => { gravar([{ dia: alvo.dia, frota: alvo.frota, situacao: 'OCORRENCIA', causa, observacao }]); setAlvo(null); }}

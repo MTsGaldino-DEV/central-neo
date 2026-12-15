@@ -18,7 +18,7 @@ export interface PropsVisao {
   estados: EstadosEquipe;
   /** Desativa (`ativa` falso) ou reativa a equipe a partir do dia. */
   alterarEquipe: (frota: number, dia: string, ativa: boolean) => void;
-  /** Dias de feriado: valem para todas as frotas, não descontam nada e não aceitam marcação. */
+  /** Dias de feriado: valem para todas as frotas e não descontam nada, exceto as que trabalharam e foram marcadas por cima. */
   feriados: Feriados;
   /** Marca ou desmarca o feriado do dia para todas as frotas (marcar apaga as marcações do dia). */
   alterarFeriado: (dia: string, feriado: boolean) => void;
@@ -61,7 +61,7 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
   return (
     <>
       <FaixaResumo>
-        <ItemResumo largo rotulo="Conferidas" valor={feriado ? 'Feriado' : `${feitas} de ${ativas}`} barra={feriado ? 1 : ativas ? feitas / ativas : 0} nota={feriado ? 'Todas as frotas · não desconta nada' : ativas < frotas.length ? `${frotas.length - ativas} ${frotas.length - ativas === 1 ? 'equipe desativada' : 'equipes desativadas'}` : undefined} />
+        <ItemResumo largo rotulo="Conferidas" valor={feriado ? 'Feriado' : `${feitas} de ${ativas}`} barra={feriado ? 1 : ativas ? feitas / ativas : 0} nota={feriado ? (feitas ? `${feitas} ${feitas === 1 ? 'equipe trabalhou' : 'equipes trabalharam'} · as outras não descontam nada` : 'Todas as frotas · não desconta nada') : ativas < frotas.length ? `${frotas.length - ativas} ${frotas.length - ativas === 1 ? 'equipe desativada' : 'equipes desativadas'}` : undefined} />
         <ItemResumo rotulo="Cadastraram" valor={cadastraram} nota="sem ocorrência" />
         <ItemResumo rotulo="Multáveis" valor={brlNegativo(multaveis * valor)} cor="text-erro" nota={`${multaveis} ${multaveis === 1 ? 'ocorrência' : 'ocorrências'}`} />
         <ItemResumo rotulo="Contestáveis" valor={contestaveis - automaticas} cor="text-pendente" nota={automaticas ? `R$ 0 na conta · ${automaticas} de fim de semana` : 'R$ 0 na conta'} />
@@ -76,7 +76,7 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
         <Pilula ativa={ver === 'M'} onClick={() => setVer('M')}>Com motivo</Pilula>
         <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
           {feriado ? (
-            <Button variant="outline" className="w-full font-bold sm:w-auto" onClick={() => alterarFeriado(dia, false)} title="O dia volta a ficar em falta conferir para todas as frotas"><FlagOff />Remover o feriado</Button>
+            <Button variant="outline" className="w-full font-bold sm:w-auto" onClick={() => alterarFeriado(dia, false)} title="As frotas sem marcação voltam a ficar em falta conferir; as marcações de quem trabalhou ficam"><FlagOff />Remover o feriado</Button>
           ) : (
             <Button variant="outline" className="w-full font-bold text-aco sm:w-auto" onClick={marcarFeriado} title="Marca o dia inteiro como feriado, para todas as frotas"><Flag />Marcar como feriado</Button>
           )}
@@ -96,15 +96,17 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
           <section key={s} className="mb-3.5 overflow-hidden rounded-xl border border-linha bg-white">
             <div className="flex items-center justify-between gap-3 border-b border-linha bg-[#fbfcfc] px-4 py-2.5">
               <h3 className="text-sm font-extrabold">{s} · {regiaoDe(frotas, s)}</h3>
-              <span className="text-right text-[12.5px] text-aco">{feriado ? 'feriado' : `${conferidas} de ${exigidas} conferidas`}{v > 0 && <> · <b className="text-erro">{brlNegativo(v)}</b></>}</span>
+              <span className="text-right text-[12.5px] text-aco">{feriado ? (conferidas ? `feriado · ${conferidas} ${conferidas === 1 ? 'trabalhou' : 'trabalharam'}` : 'feriado') : `${conferidas} de ${exigidas} conferidas`}{v > 0 && <> · <b className="text-erro">{brlNegativo(v)}</b></>}</span>
             </div>
             {itens.map(f => {
               const l = ler(dia, f.frota);
               const estaAberto = aberto === f.frota;
               const multa = ehMultavel(l?.causa);
               const desde = desativadaDesde(estados, f.frota, dia);
+              // Feriado vale para a frota sem marcação; quem trabalhou e foi marcada aparece com a marcação dela.
+              const emFeriado = feriado && !l;
               return (
-                <div key={f.frota} data-frota={f.frota} data-desativada={desde ? 'sim' : undefined} data-feriado={!desde && feriado ? 'sim' : undefined} className={`grid grid-cols-[62px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 border-t border-[#edf2f3] px-4 py-2 first:border-t-0 lg:grid-cols-[62px_98px_62px_138px_minmax(120px,1fr)_300px] ${desde || feriado ? 'bg-[#f6f8f9]' : l ? '' : 'bg-[#fffdf6]'}`}>
+                <div key={f.frota} data-frota={f.frota} data-desativada={desde ? 'sim' : undefined} data-feriado={!desde && emFeriado ? 'sim' : undefined} data-trabalhou={!desde && feriado && l ? 'sim' : undefined} className={`grid grid-cols-[62px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 border-t border-[#edf2f3] px-4 py-2 first:border-t-0 lg:grid-cols-[62px_98px_62px_138px_minmax(120px,1fr)_320px] ${desde || emFeriado ? 'bg-[#f6f8f9]' : l ? '' : 'bg-[#fffdf6]'}`}>
                   <span className="font-codigo font-semibold">{f.frota}</span>
                   <span className="font-codigo text-[12.5px] text-aco">{f.placa}</span>
                   <span className="hidden text-[13px] text-aco lg:block">{f.escala}</span>
@@ -118,10 +120,14 @@ export function ListaDia({ dia, frotas, valor, ler, gravar, desmarcar, estados, 
                         </span>
                         <Button variant="outline" size="sm" aria-label="Reativar equipe" onClick={() => alterarEquipe(f.frota, dia, true)}><Power />Reativar</Button>
                       </>
-                    ) : feriado ? (
-                      <span title="Feriado para todas as frotas" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-linha bg-white px-2.5 py-1.5 text-[12.5px] font-bold text-aco">
-                        <Flag className="size-3.5" aria-hidden="true" />Feriado <small className="font-semibold opacity-85">R$ 0</small>
-                      </span>
+                    ) : emFeriado ? (
+                      <>
+                        <span title="Feriado para todas as frotas · R$ 0" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-linha bg-white px-2.5 py-1.5 text-[12.5px] font-bold text-aco">
+                          <Flag className="size-3.5" aria-hidden="true" />Feriado
+                        </span>
+                        <Button variant="outline" size="sm" className="text-aco" title="Esta equipe trabalhou no feriado" onClick={() => cadastrou(f.frota)}>Cadastrou</Button>
+                        <Button variant="outline" size="sm" className={estaAberto ? 'border-erro-marca bg-erro-fundo text-erro hover:bg-erro-fundo hover:text-erro' : 'text-aco'} aria-expanded={estaAberto} title="Esta equipe trabalhou no feriado" onClick={() => setAberto(estaAberto ? null : f.frota)}>Não cadastrou</Button>
+                      </>
                     ) : l?.situacao === 'OCORRENCIA' && !estaAberto ? (
                       <>
                         <span title={l.automatica ? 'Preenchido automaticamente: fim de semana' : l.observacao ?? undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-[12.5px] font-bold ${multa ? 'border-[#ffc7ce] bg-[#ffc7ce]/25 text-[#9c0006]' : 'border-[#f5d76e] bg-[#ffeb9c]/40 text-[#7a4600]'}`}>
