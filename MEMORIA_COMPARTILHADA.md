@@ -65,9 +65,8 @@ histórico completo das conversas. Ambos devem lê-lo e atualizá-lo.
 
 ## Disponibilidade: marcação "Feriado" — 15/12/2026 (Claude)
 
-**Estado: código pronto, SEM commit; migration 063 escrita e testada em transação desfeita, NÃO aplicada.** Matheus aplica com
-`node .tmp-faturamento/aplicar-063.cjs` (aplica só a 063 e registra; `--testar` roda e desfaz). O front funciona antes da 063
-(a leitura dos feriados é ignorada se a tabela não existir), mas marcar feriado só funciona depois dela: **aplicar antes de publicar**.
+**Estado: migration 063 aplicada e registrada no CENTRAL-NEO em 15/12/2026, a pedido do Matheus (15.903 lançamentos iguais antes e depois); commit `c87766d` com push na mesma data.**
+A 063 fica só local em `supabase/` (fora do Git). Aplicada por `node .tmp-faturamento/aplicar-063.cjs` (`--testar` roda e desfaz).
 
 - **Pedido do Matheus:** nova marcação que não desconta nada e fica cinza como a equipe desativada. Se a coluna (dia) da Conferência for marcada
   como feriado em alguma linha (frota), todas as frotas daquele dia ficam como feriado, inclusive as que trabalham em feriado.
